@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>تنظيم العمل بالمعمل</title>
+<meta name="claude:search" content="بورتال لتنظيم العمل والمهام في المعامل، يشبه Slack وTrello. فيه تسجيل دخول بيوزر نيم، وقنوات محادثة للأقسام، ولوحة مهام، وصلاحيات لكل شخص، وسجل عمليات، وأكتر من معمل. تصميم عربي من اليمين لليسار يناسب الموبايل.">
+<meta name="theme-color" content="#0d0f11">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="المعمل">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header style="padding-top:max(10px,env(safe-area-inset-top))"><h1><span id="appname">المعمل</span> <b>·</b> تنظيم العمل</h1><select id="fac" aria-label="المعمل" hidden></select><button id="me" type="button">…</button></header>
+<div id="mode">جاري التحميل…</div>
+<main>
+<section class="view on" id="chats" aria-label="المحادثات">
+ <div id="chlist"></div>
+ <div class="room">
+  <div class="rhead"><h2 id="chname"></h2><button class="small" id="pinbtn" type="button">📍 المثبّتة</button></div>
+  <div id="pins"></div>
+  <div id="msgs"></div>
+  <div id="hint">💬 محادثة = رسالة عادية. 📌 مهمة = بتضل على لوحة المهام لحد ما تخلص. اكتب @ لتنادي حدا.</div>
+  <div id="fileprev"></div>
+  <form class="send" id="sendf"><div id="sug"></div>
+   <button type="button" class="clip" id="clip" title="صورة" aria-label="إرفاق صورة">📎</button>
+   <input type="file" id="file" accept="image/*" hidden>
+   <input type="text" id="txt" placeholder="اكتب رسالة…" autocomplete="off" aria-label="رسالة" maxlength="4000">
+   <button class="ghost" value="chat">💬 محادثة</button><button class="btn" value="task" id="taskbtn">📌 مهمة</button>
+  </form>
+ </div>
+ <aside id="thread" aria-label="الردود">
+  <div class="rhead"><h2>الردود</h2><button class="small" id="tclose" type="button">✕ إغلاق</button></div>
+  <div id="tparent"></div>
+  <div id="tmsgs"></div>
+  <form class="send" id="tsend"><input type="text" id="ttxt" placeholder="اكتب رد…" autocomplete="off" aria-label="رد" maxlength="4000"><button class="btn">رد</button></form>
+ </aside>
+</section>
+<section class="view" id="tasks" aria-label="المهام">
+ <div class="tbar">
+  <h2>لوحة المهام</h2>
+  <select id="fdept" aria-label="القسم"></select>
+  <select id="fwho" aria-label="المسؤول"></select>
+  <button class="btn" id="addt" type="button">+ مهمة جديدة</button>
+ </div>
+ <div class="cols" id="cols"></div>
+</section>
+<section class="view" id="search" aria-label="البحث">
+ <div class="tbar"><h2>بحث</h2><input id="q" type="search" placeholder="ابحث برسالة أو مهمة أو اسم…" aria-label="بحث"></div>
+ <div id="results"></div>
+</section>
+<section class="view" id="admin" aria-label="الإدارة">
+ <div class="tbar"><h2>⚙️ الإدارة</h2><span id="adirty" style="color:var(--red);font-size:14px"></span><button class="btn" id="asave" type="button">💾 حفظ الأقسام</button></div>
+ <div id="anote"></div>
+ <div class="apanel"><h3>📜 سجل العمليات</h3><p>كل حذف، وكل تغيير حالة، وكل تعديل على الأشخاص، بينحفظ هون باسم اللي عمله ووقته. المهام المحذوفة بتقدر ترجّعها.</p>
+  <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="member_edit">⚙️ تعديل صلاحيات</option></select>
+  <div id="alog"></div></div>
+ <div class="apanel"><h3>الأقسام</h3><p>غيّر الاسم، الترتيب، مين بيشوف القسم، وكلمات حالات المهام فيه. حذف قسم بيخفي رسائله بس ما بيمسحها.</p><div id="achs"></div><button class="ghost" id="addch" type="button" style="margin-top:10px">+ قسم جديد</button></div>
+ <div class="apanel"><h3>الأشخاص</h3><p>المدير بيشوف كل شي وبيدخل هالشاشة. المشرف بيشوف أقسام المشرفين. العامل بيشوف الأقسام العامة بس. ولكل شخص بتختار صلاحياته بالتفصيل. تغييرات الأشخاص بتنحفظ فوراً.</p><div id="appl"></div>
+  <form id="addp">
+   <input id="pname" placeholder="الاسم (مثلاً: سامر)" aria-label="الاسم" maxlength="30" required>
+   <input id="puser" placeholder="اليوزر نيم بالإنجليزي" aria-label="اليوزر نيم" dir="ltr" maxlength="30" required autocapitalize="none" autocomplete="off">
+   <input id="ppass" placeholder="كلمة السر" aria-label="كلمة السر (فاضي إذا الحساب موجود بمعمل تاني)" dir="ltr" autocomplete="off">
+   <select id="prole" aria-label="الصلاحية"><option value="1">عامل</option><option value="2">مشرف</option><option value="3">مدير</option></select>
+   <div class="pks" id="pperms"></div>
+   <button class="btn">+ إضافة</button>
+  </form>
+  <div class="msg-err" id="perr"></div>
+  <div id="pok"></div>
+ </div>
+</section>
+</main>
+<nav class="tabs" role="tablist" style="padding-bottom:env(safe-area-inset-bottom)">
+ <button role="tab" aria-selected="true" data-v="chats">المحادثات <span id="unr"></span></button>
+ <button role="tab" aria-selected="false" data-v="tasks">المهام <span id="mine"></span></button>
+ <button role="tab" aria-selected="false" data-v="search">🔍 بحث</button>
+ <button role="tab" aria-selected="false" data-v="admin" id="admtab" hidden>⚙️ الإدارة</button>
+</nav>
+
+<div class="dlg" id="tdlg"><form id="tform">
+ <h3>مهمة جديدة</h3>
+ <label>شو المطلوب؟<input id="ttitle" required maxlength="300" placeholder="مثلاً: تغيير سكين ماكينة القص"></label>
+ <div class="row">
+  <label>القسم<select id="tdept"></select></label>
+  <label>الأولوية<select id="tprio"><option value="1">عادية</option><option value="2">مهمة</option><option value="3">عاجلة</option></select></label>
+ </div>
+ <div class="row">
+  <label>المسؤول<select id="twho"></select></label>
+  <label>آخر موعد<input id="tdue" type="date"></label>
+ </div>
+ <div class="end"><button class="btn">حفظ المهمة</button><button class="ghost" type="button" id="tcancel">إلغاء</button></div>
+</form></div>
+
+<div class="dlg" id="pdlg"><form id="pform">
+ <h3 id="pdname"></h3>
+ <p id="pdinfo" style="margin:0;color:var(--mute)"></p>
+ <button class="ghost" type="button" id="notif">🔔 تفعيل التنبيهات على هالجهاز</button>
+ <label>كلمة السر الحالية<input id="oldp" type="password" autocomplete="current-password" dir="ltr"></label>
+ <label>كلمة سر جديدة (6 أحرف عالأقل)<input id="newp" type="password" autocomplete="new-password" dir="ltr" minlength="6"></label>
+ <div class="msg-err" id="pderr"></div>
+ <div class="end"><button class="btn">تغيير كلمة السر</button><button class="ghost" type="button" id="pclose">إغلاق</button><button class="ghost" type="button" id="logout" style="margin-inline-start:auto">🚪 تسجيل خروج</button></div>
+</form></div>
+
+<div class="dlg" id="fdlg"><form id="fform">
+ <h3>🏭 معمل جديد</h3>
+ <p style="margin:0;color:var(--mute)">كل معمل إله أقسامه ورسائله ومهامه وأشخاصه لحاله. إنت بتكون مديره، وبتضيف الأشخاص من شاشة الإدارة.</p>
+ <label>اسم المعمل<input id="fname" required maxlength="40" placeholder="مثلاً: معمل الأكياس 2"></label>
+ <div class="msg-err" id="ferr"></div>
+ <div class="end"><button class="btn">إنشاء</button><button class="ghost" type="button" id="fcancel">إلغاء</button></div>
+</form></div>
+
+<div id="gate">
+ <form id="loginf" hidden>
+  <div class="logo"><img src="icons/icon-192.png" alt=""><h2>تسجيل الدخول</h2></div>
+  <p>ادخل اليوزر نيم وكلمة السر اللي أعطاك ياهم المدير.</p>
+  <label>اليوزر نيم<input id="lu" dir="ltr" autocapitalize="none" autocomplete="username" required></label>
+  <label>كلمة السر<input id="lp" type="password" dir="ltr" autocomplete="current-password" required></label>
+  <div class="msg-err" id="lerr"></div>
+  <button class="btn">دخول</button>
+ </form>
+ <form id="setupf" hidden>
+  <div class="logo"><img src="icons/icon-192.png" alt=""><h2>إعداد البورتال أول مرة</h2></div>
+  <p>هاي الخطوة بتنعمل مرة وحدة بس. الحساب اللي بتعمله هون بيكون حساب المدير.</p>
+  <label>اسمك<input id="sn" required maxlength="30" placeholder="مثلاً: عمّار"></label>
+  <label>اليوزر نيم (بالإنجليزي)<input id="su" dir="ltr" autocapitalize="none" required maxlength="30" placeholder="ammar"></label>
+  <label>كلمة السر (6 أحرف عالأقل)<input id="sp" type="password" dir="ltr" minlength="6" required autocomplete="new-password"></label>
+  <label>أعد كلمة السر<input id="sp2" type="password" dir="ltr" minlength="6" required autocomplete="new-password"></label>
+  <div class="msg-err" id="serr"></div>
+  <button class="btn">إنشاء حساب المدير وبدء الاستخدام</button>
+ </form>
+ <div class="box" id="gmsg" hidden></div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
