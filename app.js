@@ -128,7 +128,7 @@ onAuthStateChanged(auth, async u => {
     $("gate").classList.remove("on");
     $("me").textContent = me.name;
     start();
-  } catch (e) { fail("ما قدرت أحمّل حسابك", e); await showLogin() }
+  } catch (e) { await showLogin(); fail("ما قدرت أحمّل حسابك", e) }
 });
 
 async function showLogin() {
