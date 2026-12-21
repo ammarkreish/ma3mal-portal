@@ -1,0 +1,136 @@
+rules_version = '2';
+// قواعد حماية بورتال المعامل
+// كل معمل إله بياناته تحت factories/{f}، وكل شخص إله عضوية بكل معمل (دور + صلاحيات).
+// الأدوار: 1 = عامل، 2 = مشرف، 3 = مدير. صاحب البورتال (owner) بيقدر ينشئ معامل جديدة.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function uref() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function owner() { return signedIn() && exists(uref()) && get(uref()).data.owner == true; }
+    function mref(f) { return /databases/$(database)/documents/factories/$(f)/members/$(request.auth.uid); }
+    function mem(f) { return get(mref(f)).data; }
+    function active(f) { return signedIn() && exists(mref(f)) && mem(f).active == true; }
+    function lvl(f) { return mem(f).role; }
+    function admin(f) { return active(f) && lvl(f) >= 3; }
+    // صلاحية بعينها: المدير إله كل شي، والباقي حسب اختيار المدير أو الافتراضي حسب الدور
+    function p(f, k) {
+      return lvl(f) >= 3 || mem(f).get('perms', {}).get(k, k in ['task', 'files'] || lvl(f) >= 2) == true;
+    }
+    function cfg(f) { return get(/databases/$(database)/documents/factories/$(f)/config/main).data; }
+    function canSee(f, ch) { return active(f) && lvl(f) >= cfg(f).vis.get(ch, 1); }
+    function setupDone() { return exists(/databases/$(database)/documents/meta/setup); }
+    // أول تشغيل: صاحب البورتال بينشئ حسابه وأول معمل بنفس العملية
+    function boot() {
+      return signedIn() && !setupDone()
+        && existsAfter(/databases/$(database)/documents/meta/setup)
+        && getAfter(uref()).data.owner == true;
+    }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    match /meta/setup {
+      allow read: if true;
+      allow create: if boot();
+      allow update, delete: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if (request.auth.uid == uid && boot() && request.resource.data.owner == true)
+        || (request.resource.data.owner == false && admin(request.resource.data.createdIn));
+      allow update: if signedIn() && request.auth.uid == uid && changed().hasOnly(['lastSeen']);
+      allow delete: if false;
+    }
+
+    // كل شخص بيقدر يلاقي عضوياته بكل المعامل
+    match /{path=**}/members/{uid} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    match /factories/{f} {
+      allow read: if active(f) || owner();
+      allow create: if owner() || boot();
+      allow update: if owner() || admin(f);
+      allow delete: if false;
+
+      match /members/{uid} {
+        allow read: if active(f);
+        allow create: if admin(f)
+          || ((owner() || boot()) && request.auth.uid == uid && request.resource.data.uid == uid
+              && request.resource.data.role == 3 && request.resource.data.active == true);
+        allow update: if admin(f)
+          || (active(f) && request.auth.uid == uid && changed().hasOnly(['lastSeen']));
+        allow delete: if admin(f) && request.auth.uid != uid;
+      }
+
+      match /config/main {
+        allow read: if active(f) || owner() || boot();
+        allow create: if boot() || owner() || admin(f);
+        allow update: if admin(f);
+        allow delete: if false;
+      }
+
+      // سجل العمليات: بينكتب باسم صاحبه بس، وما بينمسح ولا بيتعدّل
+      match /log/{id} {
+        allow read: if admin(f);
+        allow create: if active(f) && request.resource.data.uid == request.auth.uid
+          && request.resource.data.who == mem(f).name;
+        allow update, delete: if false;
+      }
+
+      match /messages/{id} {
+        allow read: if canSee(f, resource.data.ch);
+        allow create: if canSee(f, request.resource.data.ch)
+          && request.resource.data.uid == request.auth.uid && request.resource.data.who == mem(f).name
+          && request.resource.data.get('deleted', false) == false
+          && request.resource.data.text is string && request.resource.data.text.size() <= 4000;
+        allow update: if canSee(f, resource.data.ch) && resource.data.get('deleted', false) == false && (
+            changed().hasOnly(['react'])
+            || (changed().hasOnly(['react', 'pinned']) && p(f, 'pin'))
+            || (resource.data.uid == request.auth.uid && changed().hasOnly(['text', 'edited']))
+            // الحذف ما بيمسح الرسالة، بيعلّمها محذوفة باسم اللي حذفها
+            || (changed().hasOnly(['deleted', 'deletedBy', 'deletedUid', 'deletedAt'])
+                && request.resource.data.deleted == true
+                && request.resource.data.deletedUid == request.auth.uid
+                && (resource.data.uid == request.auth.uid || admin(f)))
+          );
+        allow delete: if false;
+      }
+
+      match /files/{id} {
+        allow read: if active(f);
+        allow create: if active(f) && p(f, 'files') && request.resource.data.uid == request.auth.uid
+          && request.resource.data.data is string && request.resource.data.data.size() < 950000;
+        allow update, delete: if false;
+      }
+
+      match /tasks/{id} {
+        function doneMove() {
+          return (request.resource.data.status == 'done') != (resource.data.status == 'done');
+        }
+        allow read: if canSee(f, resource.data.dept);
+        allow create: if canSee(f, request.resource.data.dept)
+          && request.resource.data.byUid == request.auth.uid && request.resource.data.by == mem(f).name
+          && p(f, 'task')
+          && request.resource.data.status == 'todo';
+        allow update: if canSee(f, resource.data.dept) && (
+            // حذف: المهمة بتضل محفوظة ومعلّمة باسم اللي حذفها
+            (request.resource.data.status == 'deleted' && resource.data.status != 'deleted'
+              && changed().hasOnly(['status', 'prev', 'deletedBy', 'deletedUid', 'deletedAt'])
+              && request.resource.data.deletedUid == request.auth.uid && request.resource.data.deletedBy == mem(f).name
+              && (p(f, 'del') || (resource.data.get('msg', '') == '' && resource.data.byUid == request.auth.uid)))
+            // استرجاع مهمة محذوفة: المدير بس
+            || (resource.data.status == 'deleted' && request.resource.data.status != 'deleted' && admin(f)
+              && changed().hasOnly(['status', 'deletedBy', 'deletedUid', 'deletedAt']))
+            // تغيير حالة: "تم" بتنكتب باسم اللي عملها، وبس اللي عنده الصلاحية
+            || (resource.data.status != 'deleted' && request.resource.data.status in ['todo', 'doing', 'done']
+              && changed().hasOnly(['status', 'doneBy', 'doneUid', 'doneAt', 'startBy', 'startUid', 'startAt'])
+              && (!doneMove() || p(f, 'done'))
+              && (request.resource.data.status != 'done' || !doneMove()
+                  || (request.resource.data.doneUid == request.auth.uid && request.resource.data.doneBy == mem(f).name)))
+          );
+        allow delete: if false;
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "ma3mal-portal",
+  "version": "1.0.0",
+  "description": "بورتال تنظيم العمل والمهام لمعمل الأكياس",
+  "scripts": {
+    "build:vendor": "esbuild src/firebase-entry.js --bundle --format=esm --minify --outfile=docs/vendor/firebase.js",
+    "emulators": "firebase emulators:start --project demo-ma3mal",
+    "deploy": "firebase deploy",
+    "build:demo": "sh src/build-demo.sh"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "firebase": "^12.19.0"
+  },
+  "private": true
+}
