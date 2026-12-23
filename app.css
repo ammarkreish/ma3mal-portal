@@ -25,14 +25,14 @@ nav.tabs button[aria-selected=true]{color:#fff;box-shadow:inset 0 3px var(--red)
 #chlist button{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;background:none;text-align:start;padding:10px 12px;border-radius:8px;min-height:44px;font-weight:600;gap:6px}
 #chlist button.unread{font-weight:800}
 #chlist button[aria-current=true]{background:var(--bg)}
-.room{flex:1;display:flex;flex-direction:column;position:relative}
+.room{flex:1;display:flex;flex-direction:column;position:relative;min-height:0;min-width:0}
 .rhead{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
 .rhead h2{margin:0;font-size:18px;flex:1}
 .small{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 12px;font-size:14px;min-height:40px}
 #pins{display:none;background:var(--hi);padding:8px 16px;max-height:40%;overflow:auto;border-bottom:1px solid var(--line)}
 #pins.on{display:block}
 #pins div{padding:6px 0;border-bottom:1px dashed var(--line);font-size:14px;cursor:pointer}
-#msgs,#tmsgs{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
+#msgs,#tmsgs{flex:1;min-height:0;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
 .m{max-width:82%;background:var(--panel);padding:8px 12px;border-radius:12px 12px 12px 4px;align-self:flex-end}
 .m.mine{align-self:flex-start;background:var(--ink);color:var(--bg);border-radius:12px 12px 4px 12px}
 .m.flash{box-shadow:0 0 0 3px var(--red)}
@@ -60,7 +60,7 @@ form.send input[type=text]{flex:1;border:1px solid var(--line);background:var(--
 .btn{border:0;background:var(--red);color:#fff;border-radius:999px;padding:10px 14px;font-weight:700;min-height:44px;white-space:nowrap}
 .ghost{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:8px 12px;min-height:44px;white-space:nowrap}
 .clip{border:0;background:none;font-size:22px;min-width:40px;min-height:44px;padding:0}
-#fileprev{font-size:13px;padding:4px 12px;background:var(--panel);display:none}
+#fileprev{font-size:13px;padding:4px 12px;background:var(--panel);display:none;align-items:center;gap:8px;flex:none}#fileprev img{width:48px;height:48px;object-fit:cover;border-radius:6px;flex:none}#fileprev span{flex:1}
 #sug{position:absolute;bottom:100%;inset-inline:8px;background:var(--panel);border:1px solid var(--line);border-radius:10px;display:none;max-height:200px;overflow:auto;z-index:3}
 #sug button{display:block;width:100%;text-align:start;border:0;background:none;padding:10px 14px;min-height:44px}
 #sug button:hover,#sug button:focus{background:var(--bg)}
@@ -166,3 +166,19 @@ form.send input[type=text]{padding:8px 12px;min-width:0}
 #alog{display:grid;gap:4px;margin-top:8px;max-height:420px;overflow:auto}
 .lrow{padding:8px 4px;border-bottom:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}.lrow small{color:var(--mute);margin-inline-start:6px}.lrow .lt{color:var(--mute)}
 #lfilter{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;min-height:44px;font-size:16px;color:var(--ink)}
+
+/* ===== تحديث 2 ===== */
+body{overflow:hidden;overscroll-behavior:none}
+form.send{flex:none}
+#lb{position:fixed;inset:0;background:#000e;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px;gap:10px}
+#lb img{max-width:100%;max-height:calc(100% - 70px);object-fit:contain;border-radius:6px;touch-action:pinch-zoom}
+.lbbar{display:flex;gap:8px}.lbbar .ghost{background:#2a3036;color:#fff;border-color:#2a3036}.lbbar a{text-decoration:none}
+.m img{cursor:zoom-in}
+.reps{display:grid;gap:6px;margin-top:8px;padding-inline-start:8px;border-inline-start:3px solid light-dark(#0000001f,#ffffff2e)}
+.reps .m,.reps .m.mine{max-width:100%;align-self:auto;background:light-dark(#0000000a,#ffffff12);color:inherit;border-radius:8px;padding:5px 8px;box-shadow:none}
+.reps .m p{font-size:14px}.reps .m .w{color:var(--red)}.m.mine .reps .m .w{color:#ff8a82}
+.reps .more{border:0;background:none;color:inherit;opacity:.75;text-align:start;padding:2px 0;font-size:13px;text-decoration:underline}
+.lock{font-size:12px;color:var(--mute);align-self:center}
+#sched{margin:0 16px 12px}#sched summary{cursor:pointer;font-weight:700;min-height:32px}#schedl{display:grid;gap:8px;margin-top:8px}#schedl .card{margin:0;background:var(--bg)}
+.quick{display:flex;flex-wrap:wrap;gap:6px}
+@media(max-width:600px){#sched{margin:0 12px 10px}}

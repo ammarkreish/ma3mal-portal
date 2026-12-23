@@ -50,6 +50,7 @@
   <select id="fwho" aria-label="المسؤول"></select>
   <button class="btn" id="addt" type="button">+ مهمة جديدة</button>
  </div>
+ <details class="apanel" id="sched" hidden><summary>🗓 مهام مجدولة (<span id="schedn">0</span>): بتطلع لحالها بـ "مطلوب" بيومها</summary><div id="schedl"></div></details>
  <div class="cols" id="cols"></div>
 </section>
 <section class="view" id="search" aria-label="البحث">
@@ -95,6 +96,8 @@
   <label>المسؤول<select id="twho"></select></label>
   <label>آخر موعد<input id="tdue" type="date"></label>
  </div>
+ <label>🗓 تذكير: تظهر بتاريخ (اختياري، فاضي = هلأ)<input id="tshow" type="date"></label>
+ <div class="quick" id="tquick"><button type="button" class="small" data-d="7">بعد أسبوع</button><button type="button" class="small" data-d="10">بعد 10 أيام</button><button type="button" class="small" data-d="30">بعد شهر</button></div>
  <div class="end"><button class="btn">حفظ المهمة</button><button class="ghost" type="button" id="tcancel">إلغاء</button></div>
 </form></div>
 
@@ -115,6 +118,8 @@
  <div class="msg-err" id="ferr"></div>
  <div class="end"><button class="btn">إنشاء</button><button class="ghost" type="button" id="fcancel">إلغاء</button></div>
 </form></div>
+
+<div id="lb" hidden role="dialog" aria-label="الصورة"><img id="lbimg" alt="صورة"><div class="lbbar"><a id="lbdl" class="btn" download="صورة.jpg">⬇ حفظ</a><button class="ghost" type="button">✕ إغلاق</button></div></div>
 
 <div id="gate">
  <form id="loginf" hidden>

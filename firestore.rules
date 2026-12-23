@@ -18,7 +18,11 @@ service cloud.firestore {
       return lvl(f) >= 3 || mem(f).get('perms', {}).get(k, k in ['task', 'files'] || lvl(f) >= 2) == true;
     }
     function cfg(f) { return get(/databases/$(database)/documents/factories/$(f)/config/main).data; }
-    function canSee(f, ch) { return active(f) && lvl(f) >= cfg(f).vis.get(ch, 1); }
+    // مين بيشوف القسم: المدير كل شي، غير هيك حسب المستوى القديم وقائمة الأشخاص المختارين (acl)
+    function canSee(f, ch) {
+      return active(f) && (lvl(f) >= 3 || (lvl(f) >= cfg(f).vis.get(ch, 1)
+        && (!(ch in cfg(f).get('acl', {})) || request.auth.uid in cfg(f).acl[ch])));
+    }
     function setupDone() { return exists(/databases/$(database)/documents/meta/setup); }
     // أول تشغيل: صاحب البورتال بينشئ حسابه وأول معمل بنفس العملية
     function boot() {
@@ -105,9 +109,6 @@ service cloud.firestore {
       }
 
       match /tasks/{id} {
-        function doneMove() {
-          return (request.resource.data.status == 'done') != (resource.data.status == 'done');
-        }
         allow read: if canSee(f, resource.data.dept);
         allow create: if canSee(f, request.resource.data.dept)
           && request.resource.data.byUid == request.auth.uid && request.resource.data.by == mem(f).name
@@ -118,16 +119,18 @@ service cloud.firestore {
             (request.resource.data.status == 'deleted' && resource.data.status != 'deleted'
               && changed().hasOnly(['status', 'prev', 'deletedBy', 'deletedUid', 'deletedAt'])
               && request.resource.data.deletedUid == request.auth.uid && request.resource.data.deletedBy == mem(f).name
-              && (p(f, 'del') || (resource.data.get('msg', '') == '' && resource.data.byUid == request.auth.uid)))
+              // المهمة المنجزة مقفولة: ما بيحذفها غير صاحب البورتال (المدير العام)
+              && ((resource.data.status != 'done' && (p(f, 'del') || (resource.data.get('msg', '') == '' && resource.data.byUid == request.auth.uid)))
+                  || (resource.data.status == 'done' && owner())))
             // استرجاع مهمة محذوفة: المدير بس
             || (resource.data.status == 'deleted' && request.resource.data.status != 'deleted' && admin(f)
               && changed().hasOnly(['status', 'deletedBy', 'deletedUid', 'deletedAt']))
-            // تغيير حالة: "تم" بتنكتب باسم اللي عملها، وبس اللي عنده الصلاحية
-            || (resource.data.status != 'deleted' && request.resource.data.status in ['todo', 'doing', 'done']
-              && changed().hasOnly(['status', 'doneBy', 'doneUid', 'doneAt', 'startBy', 'startUid', 'startAt'])
-              && (!doneMove() || p(f, 'done'))
-              && (request.resource.data.status != 'done' || !doneMove()
-                  || (request.resource.data.doneUid == request.auth.uid && request.resource.data.doneBy == mem(f).name)))
+            // تغيير حالة لقدام بس: مطلوب ← قيد العمل ← منجزة، كل خطوة باسم اللي عملها
+            || (changed().hasOnly(['status', 'doneBy', 'doneUid', 'doneAt', 'startBy', 'startUid', 'startAt'])
+              && ((resource.data.status == 'todo' && request.resource.data.status == 'doing'
+                    && request.resource.data.startUid == request.auth.uid && request.resource.data.startBy == mem(f).name)
+                || (resource.data.status == 'doing' && request.resource.data.status == 'done' && p(f, 'done')
+                    && request.resource.data.doneUid == request.auth.uid && request.resource.data.doneBy == mem(f).name)))
           );
         allow delete: if false;
       }
