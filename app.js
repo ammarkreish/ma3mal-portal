@@ -47,8 +47,13 @@ const DEF = {
     { id: "admin", name: "الإدارة والمالية", vis: 2 },
     { id: "purchasing", name: "المشتريات", vis: 1, words: ["مطلوب", "قيد الشراء", "تم الشراء"] },
     { id: "hr", name: "الموارد البشرية", vis: 2 }
-  ], doneRule: "all"
+  ], doneRule: "all",
+  machines: [], reasons: ["كهربا", "ميكانيك", "حرارة", "سكين / قص", "هوا / ضغط", "مواد / خلطة", "غير شي"],
+  shifts: [{ id: "s1", name: "الصباحية", from: "08:00", to: "16:00" }, { id: "s2", name: "المسائية", from: "16:00", to: "00:00" }, { id: "s3", name: "الليلية", from: "00:00", to: "08:00" }],
+  machDept: "machines", shiftDept: "production"
 };
+// كل كم بتتكرر المهمة: d = أيام، m = أشهر
+const REP = { d1: "كل يوم", d7: "كل أسبوع", d14: "كل أسبوعين", m1: "كل شهر", m3: "كل 3 أشهر", m6: "كل 6 أشهر", m12: "كل سنة" };
 const ST = [["todo", "مطلوب"], ["doing", "قيد العمل"], ["done", "منجزة"]];
 const PR = { 1: "عادية", 2: "مهمة", 3: "عاجلة" };
 const RX = ["👍", "✅", "👀", "❤️", "😂", "🙏"];
@@ -69,13 +74,13 @@ let unsubs = [], chanSubs = {}, settingUp = false, chLimit = {};
 // توفير القراءات: القسم المفتوح بيحمّل آخر 40 رسالة، وباقي الأقسام آخر 20 بس. الأقدم بينطلب بزر.
 const PAGE = 40, PAGE_BG = 20, DONE_PAGE = 20;
 const fileCache = {};
-let openReady = {}, extra = {}, extraSubs = {}, thrMsgs = [], thrSub = null, backTo = "", editId = "", revTask = null, logOn = false, started = false, cfgReady = false;
+let openReady = {}, extra = {}, extraSubs = {}, thrMsgs = [], thrSub = null, backTo = "", editId = "", revTask = null, monthFaults = [], allFaults = [], shiftRows = [], logOn = false, started = false, cfgReady = false;
 
 const words = d => { const w = cfg.channels.find(x => x.id === d)?.words; return Array.isArray(w) && w.length === 3 && w.every(x => x && x.trim()) ? w : W0 };
 const fl = d => { const w = words(d); return { todo: "📌 " + w[0], doing: "⏳ " + w[1], done: "✅ " + w[2], go: "⏳ بلّشت", fin: "✅ " + w[2] } };
 const lvl = () => me?.role || 0;
 // صلاحيات كل شخص (بيعدّلها المدير من شاشة الإدارة)
-const PERMS = [["task", "📌 ينشئ مهام"], ["done", "✅ يعلّم تم"], ["del", "🗑 يحذف مهام"], ["pin", "📍 يثبّت رسائل"], ["files", "📎 يبعت صور"]];
+const PERMS = [["task", "📌 ينشئ مهام"], ["done", "✅ يعلّم تم"], ["del", "🗑 يحذف مهام"], ["pin", "📍 يثبّت رسائل"], ["files", "📎 يبعت صور وصوت"], ["shift", "🔄 يسلّم وردية"]];
 const DEFP = (role, k) => role >= 3 || k === "task" || k === "files" || role >= 2;
 const permOf = (u, k) => u.role >= 3 ? true : typeof u.perms?.[k] === "boolean" ? u.perms[k] : DEFP(u.role, k);
 const perm = k => me ? permOf(me, k) : false;
@@ -90,9 +95,14 @@ const activeUsers = () => Object.values(users).filter(u => u.active).sort((a, b)
 const nameOf = id => users[id]?.name || "";
 // هل هالشخص بيشوف هالقسم؟ (حتى ما نعطي مهمة لحدا ما بيقدر يشوفها)
 const userSees = (u, d) => { const c = cfg.channels.find(x => x.id === d); return u.role >= 3 || (!!c && (c.vis || 1) <= u.role && (!Array.isArray(c.members) || c.members.includes(u.id))) };
+const plantCfg = d => ({ machines: d.machines || [], reasons: d.reasons?.length ? d.reasons : DEF.reasons, shifts: d.shifts?.length ? d.shifts : DEF.shifts, machDept: d.machDept || DEF.machDept, shiftDept: d.shiftDept || DEF.shiftDept });
+const label = m => m.text || (m.vs ? "🎤 رسالة صوتية" : "📷 صورة");
+const machOf = id => cfg.machines.find(m => m.id === id);
+const hasMach = () => cfg.machines.length > 0 && seeDept(cfg.machDept);
+const machName = t => machOf(t.mach)?.name || t.machName || "";
 // نقاش المهمة: إذا طلعت من رسالة فالردود على الرسالة، وإلا الردود على المهمة نفسها (t_ + رقمها)
 const keyOf = t => t.msg || "t_" + t.id;
-const taskOf = k => k.startsWith("t_") ? tasks.find(t => t.id === k.slice(2)) : tasks.find(t => t.msg === k);
+const taskOf = k => { const f = k.startsWith("t_") ? t => t.id === k.slice(2) : t => t.msg === k; return tasks.find(f) || monthFaults.find(f) || allFaults.find(f) };
 const canEdit = t => (t.status === "todo" || t.status === "doing") && (t.byUid === me.uid || lvl() >= 2);
 const toEmail = u => u.trim().toLowerCase() + "@" + USER_DOMAIN;
 const validUser = u => /^[a-z0-9._-]{3,30}$/.test(u);
@@ -180,7 +190,7 @@ function stopAll() {
   logs = []; unsubs.forEach(f => f()); unsubs = [];
   Object.values(chanSubs).forEach(o => Object.values(o).forEach(f => f())); chanSubs = {};
   Object.values(extraSubs).forEach(f => f()); extraSubs = {}; extra = {}; thrSub?.(); thrSub = null; thrMsgs = [];
-  msgsBy = {}; tasksBy = {}; msgs = []; tasks = []; users = {}; openReady = {}; firstLoad = {}; chLimit = {}; logOn = false; started = false; cfgReady = false; cfg = clone(DEF); CH = [];
+  msgsBy = {}; tasksBy = {}; msgs = []; tasks = []; users = {}; openReady = {}; firstLoad = {}; chLimit = {}; logOn = false; started = false; monthFaults = []; allFaults = []; shiftRows = []; plantOff(); cfgReady = false; cfg = clone(DEF); CH = [];
 }
 // عدّاد القراءات للاختبار بس
 const count = s => { if (useEmu && !s.metadata.fromCache) window.__reads = (window.__reads || 0) + (s.docChanges ? s.docChanges().length : 1) };
@@ -194,7 +204,7 @@ function start() {
     applyCfg(); // الدور أو الصلاحيات ممكن يكونوا تغيروا
   }, () => signOut(auth)));
   unsubs.push(onSnapshot(dc("config", "main"), s => {
-    if (s.exists()) { const d = s.data(); if (Array.isArray(d.channels) && d.channels.length) cfg = { channels: d.channels, doneRule: d.doneRule || "all" } }
+    if (s.exists()) { const d = s.data(); if (Array.isArray(d.channels) && d.channels.length) cfg = { channels: d.channels, doneRule: d.doneRule || "all", ...plantCfg(d) } }
     cfgReady = true; applyCfg();
   }, e => fail("خطأ بتحميل الإعدادات", e)));
   unsubs.push(onSnapshot(col("members"), s => {
@@ -255,7 +265,7 @@ function rebuild() {
   drawMsgs(); if ($("search").classList.contains("on")) drawSearch();
   msgs.filter(m => m.ch === ch && m.parent && !m.deleted).forEach(m => need(m.parent));
 }
-function rebuildTasks() { tasks = Object.values(tasksBy).flatMap(x => [...x.open, ...x.done.filter(d => !x.open.some(o => o.id === d.id))]); drawTasks(); drawMsgs(); if ($("search").classList.contains("on")) drawSearch() }
+function rebuildTasks() { tasks = Object.values(tasksBy).flatMap(x => [...x.open, ...x.done.filter(d => !x.open.some(o => o.id === d.id))]); drawTasks(); drawMsgs(); drawPlant(); if ($("search").classList.contains("on")) drawSearch() }
 // أول ما توصل مهام كل الأقسام: منفحص شو الجديد عليي
 function onReady() {
   if (!CH.length || !CH.every(c => openReady[c[0]])) return;
@@ -322,7 +332,7 @@ $("fform").onsubmit = async e => {
   newFactoryOps(b, f, n, { uid: me.uid, name: me.name, username: me.username });
   try { await b.commit(); ls.set("fac_" + me.uid, f); location.reload() } catch (er) { $("ferr").textContent = "ما انعمل: " + (er.message || er) }
 };
-const ACT = { status: "غيّر حالة", done: "✅ علّم تم", reopen: "↩️ رجّع مهمة", del_task: "🗑 حذف مهمة", restore: "♻️ استرجع مهمة", del_msg: "🗑 حذف رسالة", new_task: "📌 مهمة جديدة", edit_task: "✏️ عدّل مهمة", review: "✋ بلّغ إنه خلّص", unreview: "↩️ قال لسا ما خلصت", member_add: "👤 ضاف شخص", member_edit: "⚙️ عدّل صلاحيات", member_off: "⏸ وقّف/فعّل شخص", member_del: "🗑 شال شخص" };
+const ACT = { status: "غيّر حالة", done: "✅ علّم تم", reopen: "↩️ رجّع مهمة", del_task: "🗑 حذف مهمة", restore: "♻️ استرجع مهمة", del_msg: "🗑 حذف رسالة", new_task: "📌 مهمة جديدة", edit_task: "✏️ عدّل مهمة", review: "✋ بلّغ إنه خلّص", unreview: "↩️ قال لسا ما خلصت", mach: "🏭 غيّر حالة ماكينة", shift: "🔄 سلّم وردية", shift_edit: "✏️ عدّل تسليم وردية", shift_recv: "✋ استلم وردية", member_add: "👤 ضاف شخص", member_edit: "⚙️ عدّل صلاحيات", member_off: "⏸ وقّف/فعّل شخص", member_del: "🗑 شال شخص" };
 function drawLog() {
   if (!me || lvl() < 3) return;
   const f = $("lfilter").value;
@@ -353,7 +363,7 @@ function concerns(m) {
 function notify(list) {
   beep();
   const m = list.find(x => (x.text || "").includes("@" + me.name)) || list.find(concerns) || list[0];
-  const mention = (m.text || "").includes("@" + me.name), title = (mention ? "📣 " : m.parent ? "↩️ " : "") + m.who + " · " + chName(m.ch), body = m.text || "📷 صورة";
+  const mention = (m.text || "").includes("@" + me.name), title = (mention ? "📣 " : m.parent ? "↩️ " : "") + m.who + " · " + chName(m.ch), body = label(m);
   sysNote(title, body, m.ch);
   const looking = $("chats").classList.contains("on") && m.ch === ch && !document.hidden;
   if ((mention || concerns(m)) && !looking) toast(title, body, () => m.parent ? openKey(m.parent, m.ch) : goMsg(m.id));
@@ -375,7 +385,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && me
 /* ================= الإعدادات والأقسام ================= */
 function visMap(chs) { const v = {}; chs.forEach(c => v[c.id] = c.vis || 1); return v }
 function applyCfg() {
-  if (me) { $("taskbtn").hidden = !perm("task"); $("addt").hidden = !perm("task"); $("clip").hidden = !perm("files") }
+  if (me) { $("taskbtn").hidden = !perm("task"); $("addt").hidden = !perm("task"); ["clip", "mic", "tclip", "tmic"].forEach(i => $(i).hidden = !perm("files")) }
   if (!me || !cfgReady) return;
   CH = cfg.channels.filter(canSeeCh).map(c => [c.id, c.name]);
   if (!CH.some(c => c[0] === ch)) { ch = CH[0]?.[0] || ""; closeThread() }
@@ -387,7 +397,7 @@ function applyCfg() {
   if (lvl() >= 3) drawLog();
   if (lvl() < 3 && $("admin").classList.contains("on")) show("chats");
   if (!dirty) drawAdmin();
-  syncChannelSubs();
+  syncChannelSubs(); drawPlant();
 }
 
 /* ================= الرسائل ================= */
@@ -398,12 +408,15 @@ function rich(text) {
   return h;
 }
 function fmt(t) { if (!t) return ""; const d = new Date(t); return d.toLocaleTimeString("ar", { hour: "numeric", minute: "2-digit" }) + (d.toDateString() === new Date().toDateString() ? "" : " · " + d.toLocaleDateString("ar", { day: "numeric", month: "short" })) }
+const mmss = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 function fileHtml(m) {
   if (!m.fileId) return "";
+  if (m.vs) { const on = play.id === m.fileId; return `<button type="button" class="voice ${on ? "on" : ""}" data-a="play" data-f="${esc(m.fileId)}" aria-label="${on ? "إيقاف" : "تشغيل"} الرسالة الصوتية">${on ? (play.wait ? "⏳" : "⏸") : "▶️"} <span class="wv"></span> ${mmss(m.vs)}</button>` }
   const src = fileCache[m.fileId];
   if (src === undefined) loadFile(m.fileId);
   return src ? `<a href="#" data-a="img" data-f="${esc(m.fileId)}"><img src="${esc(src)}" alt="صورة" loading="lazy"></a>` : `<img class="loading" alt="جاري تحميل الصورة">`;
 }
+const OKF = d => typeof d === "string" && /^data:(image|audio)\//.test(d);
 // الصورة بتنحفظ على الجهاز بعد أول تحميل، فما بتنسحب من السيرفر مرة تانية
 const IMGS = "ma3mal-img", imgUrl = id => "./img/" + FID + "/" + id;
 async function loadFile(id) {
@@ -411,9 +424,29 @@ async function loadFile(id) {
   try {
     const c = await window.caches?.open(IMGS).catch(() => null), hit = await c?.match(imgUrl(id));
     let d = hit ? await hit.text() : "";
-    if (!d) { const s = await getDoc(dc("files", id)); count(s); d = s.data()?.data; if (typeof d === "string" && d.startsWith("data:image/")) c?.put(imgUrl(id), new Response(d)).catch(() => { }) }
-    fileCache[id] = typeof d === "string" && d.startsWith("data:image/") ? d : ""; drawMsgs();
+    if (!d) { const s = await getDoc(dc("files", id)); count(s); d = s.data()?.data; if (OKF(d)) c?.put(imgUrl(id), new Response(d)).catch(() => { }) }
+    fileCache[id] = OKF(d) ? d : ""; drawMsgs();
   } catch { fileCache[id] = "" }
+}
+// تشغيل الصوت: مشغّل واحد لكل الصفحة، حتى ما يوقف لما ينعاد رسم الرسايل
+const player = new Audio(), play = { id: "", wait: false };
+function blobUrl(d) { const [h, b] = d.split(","), s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return URL.createObjectURL(new Blob([u], { type: h.match(/^data:(audio\/[^;,]+)/)?.[1] || "audio/mp4" })) }
+function playStop() { player.pause(); if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src); play.id = ""; play.wait = false; drawMsgs() }
+player.onended = () => { if (!play.wait) playStop() };  // الملف الفاضي اللي بيفتح المشغّل كمان بيخلص، فمنتجاهله
+async function playVoice(id) {
+  if (play.id === id) return playStop();
+  if (play.id) playStop();
+  play.id = id;
+  if (!fileCache[id]) {
+    // الآيفون بيسمح بالصوت بس مع اللمسة نفسها، فمنفتح المشغّل قبل ما يوصل الملف
+    play.wait = true; player.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA="; player.play().catch(() => { }); drawMsgs();
+    await loadFile(id);
+    if (play.id !== id) return;
+    if (!fileCache[id]) { delete fileCache[id]; playStop(); return toast("ما قدرت أحمّل الصوت", "تأكد من النت وجرّب مرة تانية") }
+  }
+  play.wait = false; player.src = blobUrl(fileCache[id]);
+  try { await player.play() } catch (e) { if (e.name !== "AbortError") { playStop(); e.name === "NotSupportedError" ? toast("هالجهاز ما بيقدر يشغّل هالتسجيل", "حدّث نظام الجهاز وجرّب مرة تانية") : toast("ما اشتغل الصوت", "اضغط عليه مرة تانية") } return }
+  drawMsgs();
 }
 function badge(m) {
   const t = tasks.find(x => x.msg === m.id);
@@ -450,13 +483,13 @@ function drawCh() {
   document.title = (tot ? `(${tot}) ` : "") + "تنظيم العمل · " + APP_NAME;
   const mo = myOpen().length, rv = canDone() ? tasks.filter(t => t.status === "doing" && t.reviewAt).length : 0;
   $("mine").innerHTML = (mo ? `<span class="dot">${mo}</span>` : "") + (rv ? `<span class="dot rev">✋${rv}</span>` : "");
-  const w = words(ch);
+  const w = words(ch), fb = ch === cfg.machDept && hasMach(); $("taskbtn").textContent = fb ? "🔧 عطل" : "📌 مهمة";
   $("txt").placeholder = ch === "purchasing" ? "شو لازم نشتري؟" : w !== W0 ? `اكتب رسالة، أو ${w[0]}…` : "اكتب رسالة…";
 }
 function drawPins() {
   const p = msgs.filter(m => m.ch === ch && m.pinned && !m.deleted).sort((a, b) => b.at - a.at);
   $("pinbtn").textContent = "📍 المثبّتة" + (p.length ? ` (${p.length})` : "");
-  $("pins").innerHTML = p.length ? p.map(m => `<div data-go="${esc(m.id)}"><b>${esc(m.who)}:</b> ${esc((m.text || "📷 صورة").slice(0, 140))}</div>`).join("") : `<div>ما في رسائل مثبّتة بهاي القناة. اضغط "📍 تثبيت" تحت أي رسالة مهمة (تعليمات، أرقام موردين…).</div>`;
+  $("pins").innerHTML = p.length ? p.map(m => `<div data-go="${esc(m.id)}"><b>${esc(m.who)}:</b> ${esc(label(m).slice(0, 140))}</div>`).join("") : `<div>ما في رسائل مثبّتة بهاي القناة. اضغط "📍 تثبيت" تحت أي رسالة مهمة (تعليمات، أرقام موردين…).</div>`;
 }
 function drawMsgs() {
   if (!me) return;
@@ -510,10 +543,10 @@ function cardHtml(t, inThread) {
   // المهمة بتمشي لقدام بس: مطلوب ← قيد العمل ← منجزة. المنجزة مقفولة
   const moves = later ? [] : s === "todo" ? [ST[1]] : s === "doing" && canDone() ? [ST[2]] : [];
   const canDel = s === "done" ? owner : perm("del") || (!t.msg && t.byUid === me.uid);
-  const n = inThread ? 0 : msgs.filter(m => m.parent === keyOf(t) && !m.deleted).length, id = esc(t.id);
-  return `<div class="card p${t.prio} ${rv ? "rv" : ""}"><b>${rich(t.title)}</b><div class="meta">${later ? `<span>🗓 بتظهر ${esc(t.showAt)}</span>` : ""}<span>${esc(chName(t.dept))}</span>${t.who ? `<span>👤 ${esc(t.who)}</span>` : s !== "done" ? `<span>👤 بدون مسؤول</span>` : ""}<span>${PR[t.prio] || ""}</span>${t.due ? `<span class="${t.due < td && s !== "done" ? "late" : ""}">⏰ ${esc(t.due)}</span>` : ""}</div>
+  const n = inThread ? 0 : msgs.filter(m => m.parent === keyOf(t) && !m.deleted).length, id = esc(t.id), flt = t.kind === "fault", live = flt && s !== "done" && !rv;
+  return `<div class="card p${t.prio} ${rv ? "rv" : ""}"><b>${rich(t.title)}</b><div class="meta">${later ? `<span>🗓 بتظهر ${esc(t.showAt)}</span>` : ""}<span>${esc(chName(t.dept))}</span>${t.mach && !flt ? `<span>🏭 ${esc(machName(t))}</span>` : ""}${REP[t.rep] ? `<span>🔁 ${REP[t.rep]}</span>` : ""}${flt && (t.stop || t.downAcc) ? `<span class="${live && t.stop ? "late" : ""}">⛔ ${live && t.stop ? "واقفة من" : "وقفت"} ${dur(down(t))}</span>` : ""}${t.who ? `<span>👤 ${esc(t.who)}</span>` : s !== "done" ? `<span>👤 بدون مسؤول</span>` : ""}<span>${PR[t.prio] || ""}</span>${t.due ? `<span class="${t.due < td && s !== "done" ? "late" : ""}">⏰ ${esc(t.due)}</span>` : ""}</div>
  <div class="meta">${t.by ? `<span>✍️ ${esc(t.by)}</span>` : ""}${t.startBy && s !== "todo" ? `<span>⏳ بلّش ${esc(t.startBy)} ${fmt(t.startAt)}</span>` : ""}${rv ? `<span class="rvt">✋ ${esc(t.reviewBy)} قال خلصت ${fmt(t.reviewAt)}، بانتظار التأكيد</span>` : ""}${t.doneBy && s === "done" ? `<span>✅ أنهاها ${esc(t.doneBy)} ${fmt(t.doneAt)}</span>` : ""}${t.editBy ? `<span>✏️ عدّلها ${esc(t.editBy)} ${fmt(t.editAt)}</span>` : ""}</div>
- <div class="acts">${moves.map(x => `<button class="go" data-id="${id}" data-s="${x[0]}">← ${esc(t.msg ? words(t.dept)[SI[x[0]]] : x[1])}</button>`).join("")}${s === "doing" && !canDone() && !rv ? `<button class="go" data-id="${id}" data-rev="1">✋ خلصت، تأكدوا</button>` : ""}${rv && canDone() ? `<button data-id="${id}" data-rev="0">↩️ لسا ما خلصت</button>` : ""}${inThread ? "" : `<button data-id="${id}" data-th="1">💬 ${n ? "الردود (" + n + ")" : "رد"}</button>`}${canEdit(t) ? `<button data-id="${id}" data-edit="1">✏️ تعديل</button>` : ""}${canDel && !inThread ? `<button data-id="${id}" data-del="1">حذف</button>` : ""}${s === "done" ? `<span class="lock">🔒 مقفولة</span>` : ""}</div></div>`;
+ <div class="acts">${moves.map(x => `<button class="go" data-id="${id}" data-s="${x[0]}">← ${esc(t.msg ? words(t.dept)[SI[x[0]]] : x[1])}</button>`).join("")}${s === "doing" && !canDone() && !rv ? `<button class="go" data-id="${id}" data-rev="1">✋ خلصت، تأكدوا</button>` : ""}${live ? `<button data-id="${id}" data-run="${t.stop ? 1 : 0}">${t.stop ? "▶️ رجعت اشتغلت" : "⛔ وقفت"}</button>` : ""}${rv && canDone() ? `<button data-id="${id}" data-rev="0">↩️ لسا ما خلصت</button>` : ""}${inThread ? "" : `<button data-id="${id}" data-th="1">💬 ${n ? "الردود (" + n + ")" : "رد"}</button>`}${canEdit(t) ? `<button data-id="${id}" data-edit="1">✏️ تعديل</button>` : ""}${canDel && !inThread ? `<button data-id="${id}" data-del="1">حذف</button>` : ""}${s === "done" ? `<span class="lock">🔒 مقفولة</span>` : ""}</div></div>`;
 }
 function drawTasks() {
   if (!me) return;
@@ -546,15 +579,35 @@ function fillWho(dept, cur) {
 const isLater = t => t.status === "todo" && !!t.showAt && t.showAt > today();
 function req(m) {
   const w = mentions(m.text || "")[0];
-  return { kind: m.ch === "purchasing" ? "buy" : "req", msg: m.id, title: m.text || "📷 صورة", dept: m.ch, prio: m.ch === "machines" ? 3 : 2, who: w?.name || "", whoUid: w?.id || "", due: "", status: "todo", by: m.who, byUid: me.uid, at: Date.now() };
+  return { kind: m.ch === "purchasing" ? "buy" : "req", msg: m.id, title: label(m), dept: m.ch, prio: m.ch === "machines" ? 3 : 2, who: w?.name || "", whoUid: w?.id || "", due: "", status: "todo", by: m.who, byUid: me.uid, at: Date.now() };
 }
 async function setStatus(id, s) {
   const t = tasks.find(x => x.id === id) || {}, p = { status: s };
   if (s === "done") { p.doneBy = me.name; p.doneUid = me.uid; p.doneAt = Date.now() } else { p.doneBy = ""; p.doneUid = ""; p.doneAt = 0 }
   if (s === "doing") { p.startBy = me.name; p.startUid = me.uid; p.startAt = Date.now() }
   const b = writeBatch(fs); b.update(dc("tasks", id), p);
-  logOp(b, s === "done" ? "done" : "status", { title: t.title || "", ch: t.dept || "", task: id, to: t.msg ? words(t.dept)[SI[s]] : ST.find(x => x[0] === s)[1] });
+  // المتكررة: لما تخلص، بتنعمل الجاية لحالها بتاريخها وبتضل مخفية لحد يومها
+  let nx = "";
+  if (s === "done" && REP[t.rep]) {
+    const base = t.showAt || t.due || iso(new Date(t.at)), rid = t.rid || t.id, rn = (t.rn || 1) + 1; nx = nextDay(base, t.rep, t.rd);
+    const n = { title: t.title, dept: t.dept, prio: t.prio || 1, who: t.who || "", whoUid: t.whoUid || "", due: t.due ? addDays(t.due, dayDiff(base, nx)) : "", showAt: nx, status: "todo", by: t.by, byUid: t.byUid, at: Date.now(), rep: t.rep, rd: t.rd || +base.slice(8), rid, rn, from: id };
+    if (t.mach) { n.mach = t.mach; n.machName = t.machName || "" }
+    b.set(dc("tasks", rid + "-r" + rn), n);
+  }
+  logOp(b, s === "done" ? "done" : "status", { title: t.title || "", ch: t.dept || "", task: id, to: (nx ? "🔁 الجاية " + nx + " · " : "") + (t.msg ? words(t.dept)[SI[s]] : ST.find(x => x[0] === s)[1]) });
   await b.commit();
+}
+const iso = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const dOf = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d, 12) };
+const addDays = (s, n) => { const d = dOf(s); d.setDate(d.getDate() + n); return iso(d) };
+const dayDiff = (a, b) => Math.round((dOf(b) - dOf(a)) / 864e5);
+// أول موعد جاي بعد اليوم. بالأشهر منحافظ على نفس يوم الشهر (31 بتصير 28 بشباط وبترجع 31)
+function nextDay(base, rep, rd) {
+  const n = +rep.slice(1), td = today(); let r = base;
+  if (rep[0] === "d") { const k = Math.max(1, Math.floor(dayDiff(base, td) / n) + 1); return addDays(base, k * n) }
+  const b = dOf(base), day = rd || b.getDate();
+  for (let k = 1; r <= td || k === 1; k++) { const y = b.getFullYear(), m = b.getMonth() + k * n, last = new Date(y, m + 1, 0).getDate(); r = iso(new Date(y, m, Math.min(day, last), 12)) }
+  return r;
 }
 async function delTask(id) {
   const t = tasks.find(x => x.id === id) || {}, b = writeBatch(fs);
@@ -568,6 +621,181 @@ async function addTask(id, t, b0) {
   if (!b0) await b.commit();
 }
 
+/* ================= المعمل: الماكنات والورديات ================= */
+let seg = "", month = "", mSub = null, mKey = "", sSub = null, sKey = "", wkBack = 0, fltR = "", fltS = true, fltFrom = "", macId = "", shEdit = null;
+function plantOff() { mSub?.(); sSub?.(); mSub = sSub = null; mKey = sKey = ""; month = ""; wkBack = 0 }
+const MON = ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"];
+const dur = ms => { const m = Math.round(ms / 60000), h = Math.floor(m / 60); return h >= 48 ? `${Math.floor(h / 24)} يوم${h % 24 ? ` و${h % 24} س` : ""}` : h ? `${h} س${m % 60 ? ` ${m % 60} د` : ""}` : `${m} د` };
+// مدة توقف العطل: الوقفات اللي خلصت + الوقفة الحالية لحد ما حدا يقول خلصت
+const downEnd = t => t.reviewAt || (t.status === "done" ? t.doneAt : 0) || Date.now();
+const down = t => (t.downAcc || 0) + (t.stop ? Math.max(0, downEnd(t) - (t.stopAt || t.at)) : 0);
+const openFaults = () => tasks.filter(t => t.kind === "fault" && (t.status === "todo" || t.status === "doing"));
+const stoppedNow = () => openFaults().filter(t => t.stop && !t.reviewAt);
+const machOpts = cur => { const g = {}; cfg.machines.forEach(m => (g[m.grp || ""] = g[m.grp || ""] || []).push(m)); const o = l => l.map(m => `<option value="${esc(m.id)}" ${m.id === cur ? "selected" : ""}>${esc(m.name)}</option>`).join(""); return Object.entries(g).map(([k, l]) => k ? `<optgroup label="${esc(k)}">${o(l)}</optgroup>` : o(l)).join("") };
+function subMonth() {
+  if (!hasMach()) return; month = month || today().slice(0, 7);
+  const k = cfg.machDept + month; if (mKey === k) return; mKey = k; mSub?.(); monthFaults = [];
+  mSub = onSnapshot(query(col("tasks"), where("dept", "==", cfg.machDept), where("kind", "==", "fault"), where("mo", "==", month)), s => { count(s); monthFaults = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => t.status !== "deleted"); drawPlant() }, e => fail("خطأ بتحميل الأعطال", e));
+}
+// رقم الأسبوع (بيبلّش السبت)، حتى نحمّل أسبوعين بس
+const wkOf = day => Math.floor((Math.round(Date.UTC(...day.split("-").map((x, i) => i === 1 ? x - 1 : +x)) / 864e5) - 2) / 7);
+function subShifts() {
+  if (!seeDept(cfg.shiftDept)) return;
+  const w = wkOf(today()) - wkBack * 2, k = cfg.shiftDept + w; if (sKey === k) return; sKey = k; sSub?.(); shiftRows = [];
+  sSub = onSnapshot(query(col("shifts"), where("dept", "==", cfg.shiftDept), where("wk", "in", [w, w - 1])), s => { count(s); shiftRows = s.docs.map(d => ({ id: d.id, ...d.data() })); drawPlant() }, e => fail("خطأ بتحميل الورديات", e));
+}
+function drawPlantTab() {
+  const any = hasMach() || seeDept(cfg.shiftDept) || lvl() >= 3; $("planttab").hidden = !any;
+  if (!any && $("plant").classList.contains("on")) show("chats");
+  const n = hasMach() ? stoppedNow().length : 0; $("pstop").innerHTML = n ? `<span class="dot">${n}</span>` : "";
+}
+function drawPlant() {
+  if (!me) return; drawPlantTab(); if (!$("plant").classList.contains("on")) return;
+  const okM = seeDept(cfg.machDept), okS = seeDept(cfg.shiftDept);
+  if (!seg || (seg === "mach" && !okM) || (seg === "shift" && !okS)) seg = okM ? "mach" : "shift";
+  $("pseg").innerHTML = (okM ? `<button type="button" data-g="mach" aria-pressed="${seg === "mach"}">🏭 الماكنات</button>` : "") + (okS ? `<button type="button" data-g="shift" aria-pressed="${seg === "shift"}">🔄 الورديات</button>` : "");
+  if (!okM && !okS) { $("pbody").innerHTML = `<div class="empty">حدد قسم الأعطال وقسم الورديات من ⚙️ الإدارة، تحت "الماكنات والورديات".</div>`; return }
+  if (seg === "mach") { subMonth(); drawMach() } else { subShifts(); drawShifts() }
+  if ($("mdlg").classList.contains("on")) drawFile();
+}
+function drawMach() {
+  if (!cfg.machines.length) { $("pbody").innerHTML = `<div class="empty">ما في ماكنات لسا. ${lvl() >= 3 ? "ضيفها من ⚙️ الإدارة، تحت \"الماكنات والورديات\"." : "المدير بيضيفها من الإدارة."}</div>`; return }
+  const cur = month === today().slice(0, 7), [y, m] = month.split("-"), all = monthFaults, tot = all.reduce((s, t) => s + down(t), 0), st = stoppedNow();
+  const g = {}; cfg.machines.forEach(x => (g[x.grp || ""] = g[x.grp || ""] || []).push(x));
+  $("pbody").innerHTML = `<div class="pbar"><button type="button" class="small" data-mo="-1" aria-label="الشهر اللي قبله">▶</button><b>${MON[m - 1]} ${y}</b><button type="button" class="small" data-mo="1" ${cur ? "disabled" : ""} aria-label="الشهر اللي بعده">◀</button></div>
+  <div class="kp"><div><b>${st.length}</b>واقفة هلأ</div><div><b>${all.length}</b>عطل بالشهر</div><div><b>${dur(tot)}</b>توقف بالشهر</div></div>
+  ${perm("task") ? `<button type="button" class="btn wide" data-flt="">🔧 بلّغ عن عطل</button>` : ""}` + Object.entries(g).map(([k, l]) => (k ? `<h3 class="ph">${esc(k)}</h3>` : "") + l.map(x => {
+    const of = openFaults().filter(t => t.mach === x.id), s = of.find(t => t.stop && !t.reviewAt), f = all.filter(t => t.mach === x.id), dn = f.reduce((a, t) => a + down(t), 0);
+    return `<div class="mc ${s ? "bad" : of.length ? "warn" : ""}"><div class="mt"><b>${esc(x.name)}</b><span class="ms">${s ? `⛔ واقفة من ${dur(down(s))}` : of.length ? "🟡 عطل مفتوح وشغالة" : "🟢 شغالة"}</span></div><small>${f.length ? `${f.length === 1 ? "عطل واحد" : f.length + " أعطال"} بالشهر · توقف ${dur(dn)}` : "بدون أعطال بالشهر"}</small><div class="acts">${perm("task") ? `<button type="button" data-flt="${esc(x.id)}">🔧 عطل</button>` : ""}<button type="button" data-mf="${esc(x.id)}">📂 الملف</button></div></div>`
+  }).join("")).join("");
+}
+// ملف الماكينة
+function drawFile() {
+  const x = machOf(macId); if (!x) return $("mdlg").classList.remove("on");
+  const seen = new Set(), f = [...openFaults(), ...monthFaults, ...allFaults].filter(t => t.mach === macId && !seen.has(t.id) && seen.add(t.id)).sort((a, b) => b.at - a.at);
+  const by = {}; f.forEach(t => by[t.reason] = (by[t.reason] || 0) + 1);
+  const rep = tasks.filter(t => t.mach === macId && t.kind !== "fault" && t.status !== "done").sort((a, b) => (a.showAt || a.due || "").localeCompare(b.showAt || b.due || ""));
+  $("mdh").textContent = "🏭 " + x.name;
+  $("mdb").innerHTML = `<p>${x.who && nameOf(x.who) ? `المسؤول: ${esc(nameOf(x.who))} · ` : ""}${f.length} عطل ظاهر · توقف ${dur(f.reduce((s, t) => s + down(t), 0))}</p>
+  ${f.length ? `<div class="rs">${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<span>${esc(k)} <b>${n}</b></span>`).join("")}</div>` : ""}
+  <h4>🔁 الصيانة والمهام الجاية</h4>${rep.map(t => `<button type="button" class="res" data-open="${esc(t.id)}"><b>${esc(t.title)}</b><small>${t.showAt || t.due ? "🗓 " + esc(t.showAt || t.due) : "هلأ"}${REP[t.rep] ? " · " + REP[t.rep] : ""}${t.who ? " · 👤 " + esc(t.who) : ""}</small></button>`).join("") || `<p>ما في صيانة مسجّلة.</p>`}
+  ${perm("task") ? `<button type="button" class="ghost" data-maint="1">+ صيانة دورية لهالماكينة</button>` : ""}
+  <h4>🔧 الأعطال</h4>${f.slice(0, 60).map(t => `<button type="button" class="res" data-key="${esc(keyOf(t))}"><b>${esc(t.reason || t.title)}</b><small>${fmt(t.at)} · ${esc(t.status === "done" ? "✅ " + words(t.dept)[2] + (t.doneBy ? " (" + t.doneBy + ")" : "") : t.reviewAt ? "✋ بانتظار التأكيد" : "مفتوح")}${down(t) ? " · ⛔ " + dur(down(t)) : ""}</small></button>`).join("") || `<p>ما في أعطال بهالشهر.</p>`}
+  <button type="button" class="ghost" data-hist="1">📚 كل تاريخ الماكينة</button>`;
+}
+// بلاغ عطل
+function faultDlg(id, note) {
+  fltFrom = ""; fltR = ""; fltS = true; clearFile("f"); $("flform").reset(); $("fltnote").value = note || ""; $("flerr").textContent = "";
+  $("flm").innerHTML = `<option value="">اختار الماكينة…</option>` + machOpts(id); $("flm").value = id || ""; $("fatt").hidden = !perm("files"); drawFlt(); $("fltdlg").classList.add("on");
+}
+function drawFlt() {
+  $("flr").innerHTML = cfg.reasons.map(r => `<button type="button" data-r="${esc(r)}" aria-pressed="${fltR === r}">${esc(r)}</button>`).join("");
+  $("fls").innerHTML = `<button type="button" data-s="1" aria-pressed="${fltS}">⛔ واقفة</button><button type="button" data-s="0" aria-pressed="${!fltS}">🟡 شغالة بس فيها مشكلة</button>`;
+}
+$("flr").onclick = e => { const b = e.target.closest("[data-r]"); if (b) { fltR = b.dataset.r; $("flerr").textContent = ""; drawFlt() } };
+$("flm").onchange = () => $("flerr").textContent = "";
+$("fls").onclick = e => { const b = e.target.closest("[data-s]"); if (b) { fltS = b.dataset.s === "1"; drawFlt() } };
+$("flcancel").onclick = () => { if (fltFrom && !$("txt").value) $("txt").value = fltFrom; clearFile("f"); $("fltdlg").classList.remove("on") };
+$("flform").onsubmit = async e => {
+  e.preventDefault(); const x = machOf($("flm").value), note = $("fltnote").value.trim(), stop = fltS, why = fltR;
+  if (!x) { $("flerr").textContent = "اختار الماكينة."; return } if (!why) { $("flerr").textContent = "اختار السبب."; return }
+  const att = await prep($("flform"), "f", "ما زبط المرفق"); if (att === null) return;
+  $("fltdlg").classList.remove("on");
+  const now = Date.now(), b = writeBatch(fs), m = newMsg(cfg.machDept, `🔧 عطل ${x.name}: ${why}${stop ? " · الماكينة واقفة" : ""}${note ? "\n" + note : ""}`), id = put(b, m, att), u = users[x.who], k = req({ id, ...m });
+  if (u?.active && userSees(u, cfg.machDept)) { k.who = u.name; k.whoUid = u.id }
+  addTask("b" + id, { ...k, kind: "fault", title: `${x.name}: ${why}${note ? " · " + note : ""}`, mach: x.id, machName: x.name, reason: why, stop, stopAt: stop ? now : 0, downAcc: 0, mo: today().slice(0, 7), prio: stop ? 3 : 2 }, b);
+  b.commit().catch(er => fail("ما انبعت البلاغ", er)); toast("🔧 انبعت البلاغ", x.name + ": " + why);
+};
+// وقفت / رجعت اشتغلت: لحساب وقت التوقف بدقة
+async function setRun(t, up) {
+  const now = Date.now(), b = writeBatch(fs);
+  b.update(dc("tasks", t.id), { stop: !up, stopAt: up ? 0 : now, downAcc: (t.downAcc || 0) + (up ? Math.max(0, now - (t.stopAt || t.at)) : 0), editBy: me.name, editUid: me.uid, editAt: now });
+  put(b, { ...newMsg(t.dept, up ? "▶️ الماكينة رجعت اشتغلت" : "⛔ الماكينة وقفت"), parent: keyOf(t), ...ttlOf(keyOf(t)) });
+  logOp(b, "mach", { title: machName(t), ch: t.dept, task: t.id, to: up ? "رجعت اشتغلت" : "وقفت" }); await b.commit();
+}
+$("pseg").onclick = e => { const b = e.target.closest("[data-g]"); if (b) { seg = b.dataset.g; drawPlant() } };
+$("pbody").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
+  if (d.mo) { const [y, m] = month.split("-").map(Number); month = iso(new Date(y, m - 1 + +d.mo, 1, 12)).slice(0, 7); return drawPlant() }
+  if (d.flt !== undefined) return faultDlg(d.flt);
+  if (d.mf) { macId = d.mf; allFaults = []; $("mdlg").classList.add("on"); return drawFile() }
+  if (d.wk) { wkBack = Math.max(0, wkBack + +d.wk); return drawPlant() }
+  if (d.new !== undefined) return shiftDlg(null, d.day, d.new);
+  const r = shiftRows.find(x => x.id === d.sh); if (!r) return;
+  if (d.do === "edit") return shiftDlg(r);
+  if (d.do === "talk") return openKey(r.msg, r.dept);
+  if (d.do === "recv") try {
+    const w = writeBatch(fs); w.update(dc("shifts", r.id), { recvBy: me.name, recvUid: me.uid, recvAt: Date.now() });
+    put(w, { ...newMsg(r.dept, "✋ استلمت الوردية"), parent: r.msg }); logOp(w, "shift_recv", { title: r.shName + " " + r.day, ch: r.dept }); await w.commit();
+  } catch (er) { fail("ما انحفظ الاستلام", er) }
+};
+$("mdclose").onclick = () => $("mdlg").classList.remove("on");
+$("mdb").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return; const d = b.dataset, off = () => $("mdlg").classList.remove("on");
+  if (d.open) { const t = tasks.find(x => x.id === d.open); if (t) { off(); openTask(t) } return }
+  if (d.key) { off(); return openKey(d.key, cfg.machDept) }
+  if (d.maint) { off(); return taskDlg(null, { dept: cfg.machDept, mach: macId, rep: "m1", whoUid: machOf(macId)?.who }) }
+  if (d.hist) try { b.disabled = true; b.textContent = "⏳ جاري التحميل…"; const s = await getDocs(query(col("tasks"), where("dept", "==", cfg.machDept), where("mach", "==", macId))); count(s); allFaults = s.docs.map(x => ({ id: x.id, ...x.data() })).filter(t => t.kind === "fault" && t.status !== "deleted"); drawFile() } catch (er) { fail("ما قدرت أحمّل التاريخ", er) }
+};
+
+/* ---------- تسليم الوردية ---------- */
+const shSpan = (s, day) => { const p = t => { const [h, m] = t.split(":").map(Number); return h * 60 + m }, d = dOf(day), at = (n, t) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 0, t).getTime(); return [at(0, p(s.from)), at(p(s.to) <= p(s.from) ? 1 : 0, p(s.to))] };
+// الوردية اللي لازم تتسلّم هلأ: اللي خلصت من أقل من ساعتين وما تسلّمت، وإلا الشغالة
+function shNow() {
+  const now = Date.now(), c = []; for (const n of [0, -1]) for (const s of cfg.shifts) { const day = addDays(today(), n), [a, b] = shSpan(s, day); c.push({ s, day, a, b, has: shiftRows.some(r => r.id === day + "_" + s.id) }) }
+  return c.find(x => x.b <= now && now - x.b < 72e5 && !x.has) || c.find(x => x.a <= now && now < x.b) || c[0];
+}
+const kg = n => (+n || 0).toLocaleString("en-US", { maximumFractionDigits: 1 });
+const wasteP = r => r.total + r.waste > 0 ? (100 * r.waste / (r.total + r.waste)).toFixed(1) + "%" : "0%";
+function drawShifts() {
+  const td = today(), can = perm("shift"), rows = [...shiftRows].sort((a, b) => b.day.localeCompare(a.day) || (b.from || "").localeCompare(a.from || "")), now = Date.now(), cur = shNow();
+  // ورديات خلصت بآخر يومين وما تسلّمت (بس إذا المعمل بلّش يستعمل التسليم)
+  const miss = !wkBack && rows.length ? [0, -1, -2].flatMap(n => cfg.shifts.map(s => ({ s, day: addDays(td, n) }))).filter(x => { const e = shSpan(x.s, x.day)[1]; return e < now && now - e < 1728e5 && x.day >= rows[rows.length - 1].day && !rows.some(r => r.id === x.day + "_" + x.s.id) }) : [];
+  $("pbody").innerHTML = (can && !wkBack ? `<button type="button" class="btn wide" data-new="${esc(cur.s.id)}" data-day="${cur.day}">📝 سلّم الوردية ${esc(cur.s.name)}</button>` : "") + miss.map(x => `<div class="mc warn"><div class="mt"><b>${esc(x.s.name)} · ${x.day}</b><span class="ms">⚠️ ما تسلّمت</span></div>${can ? `<div class="acts"><button type="button" data-new="${esc(x.s.id)}" data-day="${x.day}">📝 سلّمها هلأ</button></div>` : ""}</div>`).join("") +
+    (rows.map(r => `<div class="mc"><div class="mt"><b>${esc(r.shName)} · ${esc(r.day)}</b><span class="ms">${r.recvBy ? `✋ استلمها ${esc(r.recvBy)}` : "بانتظار الاستلام"}</span></div><small>✍️ ${esc(r.by)} ${fmt(r.at)}${r.editBy ? ` · ✏️ عدّلها ${esc(r.editBy)}` : ""}</small>
+    <div class="kp"><div><b>${kg(r.total)}</b>إنتاج كغ</div><div><b>${kg(r.waste)}</b>هدر كغ</div><div><b>${wasteP(r)}</b>نسبة الهدر</div></div>
+    ${r.prods?.some(p => p.name) ? `<p>📦 ${r.prods.map(p => `${esc(p.name || "بدون اسم")}: ${kg(p.qty)} كغ`).join("، ")}</p>` : ""}${r.stops ? `<p>⛔ <b>التوقف:</b> ${esc(r.stops)}</p>` : ""}${r.issues ? `<p>⚠️ <b>المشاكل:</b> ${esc(r.issues)}</p>` : ""}${r.next ? `<p class="nx">👉 <b>للوردية الجاية:</b> ${esc(r.next)}</p>` : ""}
+    <div class="acts">${!r.recvBy && r.uid !== me.uid ? `<button type="button" class="go" data-sh="${esc(r.id)}" data-do="recv">✋ استلمت الوردية</button>` : ""}${r.msg ? `<button type="button" data-sh="${esc(r.id)}" data-do="talk">💬 رد</button>` : ""}${r.uid === me.uid || lvl() >= 2 ? `<button type="button" data-sh="${esc(r.id)}" data-do="edit">✏️ تعديل</button>` : ""}</div></div>`).join("") || `<div class="empty">ما في تسليمات بهالأسبوعين.</div>`) +
+    `<div class="pbar"><button type="button" class="small" data-wk="1">⬇ أسبوعين أقدم</button>${wkBack ? `<button type="button" class="small" data-wk="-1">⬆ أحدث</button>` : ""}</div>`;
+}
+const prow = p => `<div class="prow"><input data-n aria-label="الصنف أو رمزه" placeholder="الصنف أو رمزه (اختياري)" maxlength="80" value="${esc(p?.name || "")}"><input data-q type="number" inputmode="decimal" min="0" step="any" aria-label="الكمية كغ" placeholder="كغ" value="${p?.qty ? esc(p.qty) : ""}"></div>`;
+function shiftDlg(r, day, sid) {
+  shEdit = r || null; $("shform").reset(); $("sherr").textContent = "";
+  $("shh").textContent = r ? "✏️ تعديل التسليم" : "📝 تسليم وردية";
+  $("shs").innerHTML = (r && !cfg.shifts.some(s => s.id === r.sh) ? `<option value="${esc(r.sh)}">${esc(r.shName)}</option>` : "") + cfg.shifts.map(s => `<option value="${esc(s.id)}">${esc(s.name)} (${s.from} - ${s.to})</option>`).join("");
+  $("shs").value = r ? r.sh : sid || cfg.shifts[0].id; $("shd").value = r ? r.day : day || today(); $("shd").max = today(); $("shs").disabled = $("shd").disabled = !!r;
+  $("shp").innerHTML = (r?.prods?.length ? r.prods : [null]).map(prow).join("");
+  $("shw").value = r ? r.waste || "" : ""; $("shi").value = r?.issues || ""; $("shn").value = r?.next || ""; $("sht").value = r?.stops || ""; if (!r) fillStops();
+  $("shdlg").classList.add("on");
+}
+// التوقف بيتعبّى لحاله من أعطال الماكنات اللي صارت بوقت الوردية
+function fillStops() {
+  const s = cfg.shifts.find(x => x.id === $("shs").value); if (!s || !$("shd").value || shEdit) return; if (hasMach()) subMonth();
+  const [a, b] = shSpan(s, $("shd").value), seen = new Set(), by = {};
+  [...tasks, ...monthFaults].filter(t => t.kind === "fault" && t.stop && !seen.has(t.id) && seen.add(t.id)).forEach(t => { const x = Math.min(b, downEnd(t), Date.now()) - Math.max(a, t.stopAt || t.at); if (x > 6e4) by[machName(t)] = (by[machName(t)] || 0) + x });
+  $("sht").value = Object.entries(by).map(([k, v]) => `${k}: ${dur(v)}`).join("، ");
+}
+$("shs").onchange = $("shd").onchange = fillStops;
+$("shadd").onclick = () => $("shp").insertAdjacentHTML("beforeend", prow());
+$("shcancel").onclick = () => $("shdlg").classList.remove("on");
+$("shform").onsubmit = async e => {
+  e.preventDefault(); const r = shEdit, s = cfg.shifts.find(x => x.id === $("shs").value) || (r && { id: r.sh, name: r.shName, from: r.from }), day = $("shd").value; if (!s || !day) return;
+  const prods = [...$("shp").children].map(x => ({ name: x.querySelector("[data-n]").value.trim(), qty: +x.querySelector("[data-q]").value || 0, erpId: "" })).filter(p => p.qty > 0), total = prods.reduce((n, p) => n + p.qty, 0), waste = +$("shw").value || 0;
+  const v = { prods, total, waste, stops: $("sht").value.trim(), issues: $("shi").value.trim(), next: $("shn").value.trim() }, id = day + "_" + s.id;
+  if (!total && !v.stops && !v.issues) { $("sherr").textContent = "اكتب الإنتاج، أو ليش ما في إنتاج (توقف أو مشكلة)."; return }
+  if (!r && shiftRows.some(x => x.id === id)) { $("sherr").textContent = "هالوردية مسلّمة من قبل. عدّلها من بطاقتها."; return }
+  $("shdlg").classList.remove("on");
+  try {
+    const b = writeBatch(fs);
+    if (r) { b.update(dc("shifts", r.id), { ...v, editBy: me.name, editUid: me.uid, editAt: Date.now() }); if (r.msg) put(b, { ...newMsg(r.dept, `✏️ عدّلت التسليم: إنتاج ${kg(total)} كغ، هدر ${kg(waste)} كغ`), parent: r.msg }) }
+    else {
+      const txt = `🔄 تسليم الوردية ${s.name} · ${day}\nإنتاج ${kg(total)} كغ · هدر ${kg(waste)} كغ (${wasteP(v)})${v.stops ? "\n⛔ " + v.stops : ""}${v.issues ? "\n⚠️ " + v.issues : ""}${v.next ? "\n👉 للجاية: " + v.next : ""}`.slice(0, 3900);
+      const msg = put(b, newMsg(cfg.shiftDept, txt)); b.set(dc("shifts", id), { ...v, day, sh: s.id, shName: s.name, from: s.from, dept: cfg.shiftDept, wk: wkOf(day), by: me.name, uid: me.uid, at: Date.now(), msg });
+    }
+    logOp(b, r ? "shift_edit" : "shift", { title: s.name + " " + day, ch: r ? r.dept : cfg.shiftDept }); await b.commit();
+  } catch (er) { fail(/permission/i.test(er.message) && !r ? "ما انحفظ التسليم. يمكن هالوردية مسلّمة من قبل" : "ما انحفظ التسليم", er) }
+};
+
 /* ================= البحث ================= */
 function drawSearch() {
   const q = $("q").value.trim().toLowerCase();
@@ -576,14 +804,14 @@ function drawSearch() {
   const ms = msgs.filter(m => !m.deleted && ((m.text || "") + " " + m.who).toLowerCase().includes(q)).sort((a, b) => b.at - a.at).slice(0, 60);
   const ts = tasks.filter(t => (t.title + " " + t.who).toLowerCase().includes(q)).slice(0, 30);
   $("results").innerHTML = (ts.length ? `<h3>المهام (${ts.length})</h3>` + ts.map(t => `<button class="res" data-task="${esc(t.id)}"><b>${hl(t.title)}</b><small>${esc(chName(t.dept))} · ${esc(ST.find(x => x[0] === t.status)[1])}${t.who ? " · " + esc(t.who) : ""}</small></button>`).join("") : "") +
-    (ms.length ? `<h3>الرسائل (${ms.length})</h3>` + ms.map(m => `<button class="res" data-go="${esc(m.id)}"><b>${esc(m.who)}</b> ${hl(m.text || "📷 صورة")}<small># ${esc(chName(m.ch))} · ${fmt(m.at)}${m.parent ? " · رد" : ""}</small></button>`).join("") : "") || `<div class="empty">ما لقيت شي بالرسائل المحمّلة.</div>`;
+    (ms.length ? `<h3>الرسائل (${ms.length})</h3>` + ms.map(m => `<button class="res" data-go="${esc(m.id)}"><b>${esc(m.who)}</b> ${hl(label(m))}<small># ${esc(chName(m.ch))} · ${fmt(m.at)}${m.parent ? " · رد" : ""}</small></button>`).join("") : "") || `<div class="empty">ما لقيت شي بالرسائل المحمّلة.</div>`;
   $("results").innerHTML += `<button class="small" id="deeper" type="button">🔎 دوّر بالرسائل الأقدم كمان</button>`;
 }
 
 /* ================= التنقل ================= */
 function show(v) {
   if (v !== "chats") backTo = "";
-  if (v === "tasks") subAllDone(); if (v === "admin") subLog();
+  if (v === "tasks") subAllDone(); if (v === "admin") subLog(); if (v === "plant") setTimeout(drawPlant);
   document.querySelectorAll("nav.tabs button").forEach(x => x.setAttribute("aria-selected", x.dataset.v === v));
   document.querySelectorAll(".view").forEach(x => x.classList.toggle("on", x.id === v));
   if (v === "chats") drawMsgs(); if (v === "search") { drawSearch(); $("q").focus() } if (v === "admin" && !dirty) drawAdmin();
@@ -608,6 +836,7 @@ async function msgAct(e) {
   if (a === "th" && el) return openThread(el.dataset.id);
   if (a === "rev") return askReview(b.dataset.id, true);
   if (a === "img") return openLb(fileCache[b.dataset.f]);
+  if (a === "play") return playVoice(b.dataset.f);
   const m = msgs.find(x => x.id === el?.dataset.id) || msgs.find(x => x.id === openT); if (!m) return;
   try {
     if (a === "pick") { const p = document.createElement("span"); p.className = "picker"; p.innerHTML = RX.map(x => `<button data-a="rx" data-e="${x}">${x}</button>`).join(""); b.replaceWith(p); return }
@@ -624,7 +853,7 @@ async function msgAct(e) {
       if (!b.classList.contains("warn")) { b.classList.add("warn"); b.textContent = "متأكد؟ احذف"; return }
       const w = writeBatch(fs);
       w.update(dc("messages", m.id), { deleted: true, deletedBy: me.name, deletedUid: me.uid, deletedAt: Date.now() });
-      logOp(w, "del_msg", { title: m.text || "📷 صورة", ch: m.ch, msg: m.id, author: m.who });
+      logOp(w, "del_msg", { title: label(m), ch: m.ch, msg: m.id, author: m.who });
       await w.commit();
     }
   } catch (er) { fail("ما انحفظ", er) }
@@ -653,22 +882,53 @@ async function compress(file) {
   }
   throw new Error("الصورة كبيرة كتير");
 }
-// نفس شريط الصورة بالمحادثة ("") وبالردود ("t")
-const pend = { "": null, t: null };
-function clearFile(w = "") { pend[w] = null; $(w + "file").value = ""; $(w + "fileprev").style.display = "none"; $(w + "fileprev").innerHTML = "" }
-for (const w of ["", "t"]) {
+// نفس شريط الإرفاق بالمحادثة ("") والردود ("t") و"خلصت" ("r") والعطل ("f"): صورة أو صوت
+const pend = { "": null, t: null, r: null, f: null };
+const AFTER = { "": "واضغط محادثة أو مهمة", t: "واضغط رد", r: "", f: "" };
+function clearFile(w = "") { if (rec?.w === w) recEnd(false); pend[w] = null; $(w + "file").value = ""; $(w + "fileprev").style.display = "none"; $(w + "fileprev").innerHTML = "" }
+function drawPrev(w) {
+  const p = pend[w], box = $(w + "fileprev"); if (!p) return clearFile(w);
+  box.style.display = "flex";
+  box.innerHTML = (p.file ? `<img src="${URL.createObjectURL(p.file)}" alt=""><span>📷 الصورة جاهزة ${AFTER[w]}</span>` : `<button type="button" class="small" data-p="1" aria-label="اسمع التسجيل">▶️ ${mmss(p.secs)}</button><span>🎤 التسجيل جاهز ${AFTER[w]}</span>`) + `<button type="button" class="small" data-x="1" aria-label="إلغاء">✕</button>`;
+  box.querySelector("[data-x]").onclick = () => clearFile(w);
+  if (p.data) box.querySelector("[data-p]").onclick = () => { if (play.id) playStop(); player.src = blobUrl(p.data); player.play().catch(() => { }) };
+}
+for (const w of Object.keys(pend)) {
   $(w + "clip").onclick = () => $(w + "file").click();
+  $(w + "mic").onclick = () => rec ? recEnd(rec.w === w) : recStart(w);
   $(w + "file").onchange = () => {
-    const f = $(w + "file").files[0]; pend[w] = f || null;
-    if (!f) return clearFile(w);
-    const box = $(w + "fileprev"), u = URL.createObjectURL(f);
-    box.style.display = "flex";
-    box.innerHTML = `<img src="${u}" alt=""><span>📷 اكتب تعليق (اختياري) ${w ? "واضغط رد" : "واضغط محادثة أو مهمة"}</span><button type="button" class="small" aria-label="إلغاء الصورة">✕</button>`;
-    box.querySelector("button").onclick = () => clearFile(w);
+    const f = $(w + "file").files[0]; if (rec?.w === w) recEnd(false); pend[w] = f ? { file: f } : null; drawPrev(w); if (!f) return;
     // بعد الكاميرا على الموبايل الصفحة أحياناً بتنزاح، فمنرجّعها لمكانها
-    scrollTo(0, 0); const l = $(w ? "tmsgs" : "msgs"); l.scrollTop = l.scrollHeight;
+    scrollTo(0, 0); if (w === "" || w === "t") { const l = $(w ? "tmsgs" : "msgs"); l.scrollTop = l.scrollHeight }
   };
 }
+// تسجيل صوت لحد دقيقة. AAC أولاً لأنه بيشتغل على كل الأجهزة، وبعده webm (الآيفون بدو iOS 17.4 أو أحدث حتى يسمعه)
+var rec = null;
+const VMAX = 60, VBYTES = 640000;
+const VMIME = window.MediaRecorder ? ["audio/mp4;codecs=mp4a.40.2", "audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find(t => MediaRecorder.isTypeSupported(t)) : "";
+async function recStart(w) {
+  if (!VMIME || !navigator.mediaDevices?.getUserMedia) return toast("هالجهاز ما بيدعم التسجيل", "حدّث المتصفح وجرّب مرة تانية");
+  if (play.id) playStop(); clearFile(w);
+  let st; const me0 = rec = { w, wait: true };
+  try { st = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch { rec = null; return toast("ما في إذن للمايك", "اسمح للبوابة تستعمل المايك من إعدادات المتصفح") }
+  if (rec !== me0) return st.getTracks().forEach(t => t.stop());
+  const mr = new MediaRecorder(st, { mimeType: VMIME, audioBitsPerSecond: 24000 }), parts = []; let size = 0;
+  rec = { w, mr, t0: Date.now(), keep: true };
+  const r = rec, box = $(w + "fileprev");
+  mr.ondataavailable = e => { if (!e.data.size) return; parts.push(e.data); size += e.data.size; if (size > VBYTES && rec === r) recEnd(true) };
+  mr.onstop = () => {
+    st.getTracks().forEach(t => t.stop()); if (!r.keep || !parts.length) return;
+    const fr = new FileReader(); fr.onload = () => {
+      if (fr.result.length > 900000) { clearFile(w); return toast("التسجيل كبير", "سجّل رسالة أقصر") }
+      pend[w] = { data: fr.result, secs: Math.max(1, Math.round((r.t1 - r.t0) / 1000)) }; drawPrev(w);
+    }; fr.readAsDataURL(new Blob(parts, { type: VMIME }));
+  };
+  mr.start(1000);
+  box.style.display = "flex"; box.innerHTML = `<b class="recd">●</b><span>عم يسجّل <b data-t>0:00</b> من 1:00</span><button type="button" class="small stop" data-k="1">⏹ تم</button><button type="button" class="small" data-k="0" aria-label="إلغاء التسجيل">✕</button>`;
+  box.onclick = null; box.querySelectorAll("[data-k]").forEach(b => b.onclick = () => b.dataset.k === "1" ? recEnd(true) : clearFile(w));
+  r.timer = setInterval(() => { const s = (Date.now() - r.t0) / 1000, el = box.querySelector("[data-t]"); if (el) el.textContent = mmss(s); if (s >= VMAX) recEnd(true) }, 250);
+}
+function recEnd(keep) { const r = rec; rec = null; if (!r || !r.mr) return; clearInterval(r.timer); r.keep = keep; r.t1 = Date.now(); if (r.mr.state !== "inactive") r.mr.stop() }
 
 /* ================= المنشن ================= */
 function sugFor(inp) {
@@ -684,22 +944,27 @@ $("sug").onclick = e => { const b = e.target.closest("button"); if (!b) return; 
 /* ================= الإرسال ================= */
 // ما منستنى السيرفر: Firestore بيحفظ العملية على الجهاز وبيبعتها لحاله لما يرجع النت.
 // الرسالة والصورة والمهمة بنفس الدفعة، يا بيوصلوا كلهم يا ولا شي.
-function put(b, m, data) {
-  const id = uid(); if (data) { m.fileId = "f" + id; fileCache[m.fileId] = data; b.set(dc("files", m.fileId), { data, uid: me.uid, at: Date.now() }) }
+function put(b, m, att) {
+  const id = uid(); if (att) { m.fileId = "f" + id; if (att.secs) m.vs = att.secs; fileCache[m.fileId] = att.data; b.set(dc("files", m.fileId), { data: att.data, uid: me.uid, at: Date.now() }) }
   b.set(dc("messages", id), m); return id;
 }
 const newMsg = (c, text) => ({ ch: c, uid: me.uid, who: me.name, text, at: Date.now() });
+// تجهيز المرفق: undefined = ما في مرفق، null = ما زبط
 async function prep(form, w, what) {
-  const f = pend[w]; if (!f) return "";
+  if (rec?.w === w) { recEnd(true); for (let i = 0; i < 40 && !pend[w]; i++) await new Promise(r => setTimeout(r, 50)) }
+  const f = pend[w]; if (!f) return undefined;
+  if (f.data) { clearFile(w); return f }
   const btns = form.querySelectorAll("button"); btns.forEach(b => b.disabled = true);
   $(w + "fileprev").textContent = "⏳ جاري تجهيز الصورة…";
-  try { const d = await compress(f); clearFile(w); return d }
+  try { const d = await compress(f.file); clearFile(w); return { data: d } }
   catch (er) { fail(what, er); $(w + "fileprev").textContent = "ما انرفعت الصورة: " + (er.message || er); pend[w] = null; return null }
   finally { btns.forEach(b => b.disabled = false) }
 }
 $("sendf").onsubmit = async e => {
   e.preventDefault(); const isTask = e.submitter?.value === "task", c = ch;
-  const t = $("txt").value.trim(); if ((!t && !pend[""]) || !c) return;
+  const t = $("txt").value.trim(); if ((!t && !pend[""] && rec?.w !== "") || !c) return;
+  // بقسم الماكنات زر المهمة بيفتح بلاغ عطل: أي ماكينة وشو السبب
+  if (isTask && c === cfg.machDept && hasMach()) { if (rec?.w === "") return; const p = pend[""]; clearFile(""); faultDlg("", t); fltFrom = t; pend.f = p; if (p) drawPrev("f"); $("txt").value = ""; return }
   const data = await prep($("sendf"), "", "ما انبعتت الصورة"); if (data === null) return;
   $("txt").value = ""; $("sug").style.display = "none";
   const b = writeBatch(fs), m = newMsg(c, t), id = put(b, m, data);
@@ -708,7 +973,7 @@ $("sendf").onsubmit = async e => {
   b.commit().catch(er => { fail("ما انبعتت الرسالة", er); if (!$("txt").value) $("txt").value = t });
 };
 $("tsend").onsubmit = async e => {
-  e.preventDefault(); const t = $("ttxt").value.trim(), key = openT, c = ch; if ((!t && !pend.t) || !key) return;
+  e.preventDefault(); const t = $("ttxt").value.trim(), key = openT, c = ch; if ((!t && !pend.t && rec?.w !== "t") || !key) return;
   const data = await prep($("tsend"), "t", "ما انبعتت الصورة"); if (data === null) return;
   $("ttxt").value = ""; drawThread.last = null;
   const b = writeBatch(fs); put(b, { ...newMsg(c, t), parent: key, ...ttlOf(key) }, data);
@@ -722,22 +987,29 @@ function hintEdit(id, t) { if (!t.whoUid) toast("📌 انعملت المهمة"
 /* ================= المهام: أحداث ================= */
 $("fdept").onchange = $("fwho").onchange = drawTasks;
 $("tchips").onclick = e => { const b = e.target.closest("[data-w]"); if (b) { $("fwho").value = b.dataset.w; drawTasks() } };
-function taskDlg(t) {
+function taskDlg(t, pre) {
   editId = t?.id || ""; $("tform").reset(); $("tderr").textContent = "";
   $("tdh").textContent = t ? "✏️ تعديل المهمة" : "مهمة جديدة"; $("tsave").textContent = t ? "حفظ التعديل" : "حفظ المهمة";
   $("tdept").innerHTML = CH.map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
-  $("tdept").value = t ? t.dept : $("fdept").value || ch; $("tdept").disabled = !!t;
-  fillWho($("tdept").value, t?.whoUid); $("tshow").min = today();
+  $("tdept").value = t ? t.dept : pre?.dept || $("fdept").value || ch; $("tdept").disabled = !!t;
+  fillWho($("tdept").value, t?.whoUid || pre?.whoUid); fillMach(t?.mach || pre?.mach || "", t);
+  $("trep").innerHTML = `<option value="">مرة وحدة</option>` + Object.entries(REP).map(([k, v]) => `<option value="${k}">🔁 ${v}</option>`).join(""); $("trep").value = t ? t.rep || "" : pre?.rep || "";
+  $("trepl").hidden = t?.kind === "fault"; $("tshow").min = today();
   $("tshowl").hidden = $("tquick").hidden = !!t && t.status !== "todo";
   if (t) { $("ttitle").value = t.title; $("tprio").value = String(t.prio || 1); $("tdue").value = t.due || ""; $("tshow").value = t.showAt || ""; $("tshow").min = "" }
   $("tdlg").classList.add("on"); $("ttitle").focus();
 }
 const openEdit = t => taskDlg(t);
-$("tdept").onchange = () => fillWho($("tdept").value, $("twho").value);
+function fillMach(cur, t) {
+  const on = $("tdept").value === cfg.machDept && cfg.machines.length > 0 && t?.kind !== "fault"; $("tmachl").hidden = !on;
+  $("tmach").innerHTML = `<option value="">بدون</option>` + machOpts(cur); $("tmach").value = on ? cur : "";
+}
+$("tdept").onchange = () => { fillWho($("tdept").value, $("twho").value); fillMach("") };
 $("addt").onclick = () => taskDlg();
 $("tquick").onclick = e => { const b = e.target.closest("[data-d]"); if (!b) return; const d = new Date(); d.setDate(d.getDate() + +b.dataset.d); $("tshow").value = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") };
 $("schedl").onclick = $("cols").onclick = e => taskAct(e);
 // كل 10 دقايق منعيد الرسم حتى تطلع المهام المجدولة بيومها
+setInterval(() => { if (me && $("plant").classList.contains("on") && seg === "mach" && !document.hidden) drawPlant() }, 60000);
 setInterval(() => { if (me) { drawTasks(); if (started) { checkMine(); dayPop() } } }, 600000);
 $("tcancel").onclick = () => $("tdlg").classList.remove("on");
 $("tform").onsubmit = async e => {
@@ -747,7 +1019,8 @@ $("tform").onsubmit = async e => {
   if (editId && (!old || !canEdit(old))) { $("tderr").textContent = "هالمهمة خلصت أو انحذفت، ما عاد فيك تعدّلها."; return }
   $("tdlg").classList.remove("on");
   try {
-    if (!old) return await addTask(uid(), { title, dept: $("tdept").value, prio: +$("tprio").value, who: nameOf(wu), whoUid: wu, due: $("tdue").value, showAt: show2, status: "todo", by: me.name, byUid: me.uid, at: Date.now() });
+    const rp = $("trep").value, mc = $("tmachl").hidden ? "" : $("tmach").value, base = show2 || $("tdue").value || today();
+    if (!old) return await addTask(uid(), { ...(rp ? { rep: rp, rd: +base.slice(8) } : {}), ...(mc ? { mach: mc, machName: machOf(mc)?.name || "" } : {}), title, dept: $("tdept").value, prio: +$("tprio").value, who: nameOf(wu), whoUid: wu, due: $("tdue").value, showAt: show2, status: "todo", by: me.name, byUid: me.uid, at: Date.now() });
     // منحفظ بس اللي تغيّر، وبينكتب بالسجل
     const p = {}, log = [], prio = +$("tprio").value, due = $("tdue").value, flat = s => String(s || "").replace(/\s+/g, " ").trim();
     if (flat(title) !== flat(old.title)) { p.title = title; log.push("النص") }
@@ -755,6 +1028,10 @@ $("tform").onsubmit = async e => {
     if (wu !== (old.whoUid || "")) { p.who = nameOf(wu); p.whoUid = wu; log.push("المسؤول: " + (nameOf(wu) || "بدون")) }
     if (due !== (old.due || "")) { p.due = due; log.push("الموعد: " + (due || "بدون")) }
     if (old.status === "todo" && show2 !== (old.showAt > today() ? old.showAt : "")) { p.showAt = show2; log.push("بتظهر: " + (show2 || "هلأ")) }
+    // إذا تغيّر التاريخ، التكرار الشهري بيمشي على اليوم الجديد
+    if (rp && rp === old.rep && (p.showAt || (p.due && !old.showAt))) p.rd = +(p.showAt || p.due).slice(8);
+    if (!$("trepl").hidden && rp !== (old.rep || "")) { p.rep = rp; p.rd = +(p.showAt || old.showAt || p.due || old.due || today()).slice(8); log.push("التكرار: " + (REP[rp] || "مرة وحدة")) }
+    if (!$("tmachl").hidden && mc !== (old.mach || "")) { p.mach = mc; p.machName = machOf(mc)?.name || ""; log.push("الماكينة: " + (p.machName || "بدون")) }
     if (!log.length) return;
     const b = writeBatch(fs); b.update(dc("tasks", old.id), { ...p, editBy: me.name, editUid: me.uid, editAt: Date.now() });
     logOp(b, "edit_task", { title: p.title || old.title, ch: old.dept, task: old.id, to: log.join("، ") });
@@ -768,6 +1045,7 @@ async function taskAct(e) {
     if (d.th) return openTask(t);
     if (d.edit) return openEdit(t);
     if (d.rev) return askReview(t.id, d.rev === "1");
+    if (d.run) return await setRun(t, d.run === "1");
     if (d.del) { if (!b.classList.contains("warn")) { b.classList.add("warn"); b.textContent = "متأكد؟"; b.style.background = "var(--red)"; b.style.color = "#fff"; return } return await delTask(t.id) }
     if (d.s) await setStatus(t.id, d.s);
   } catch (er) { fail("ما انحفظ التعديل", er) }
@@ -775,24 +1053,22 @@ async function taskAct(e) {
 // "خلصت، تأكدوا": العامل بيبلّغ (مع صورة إذا بده)، والمشرف بيأكد أو بيرجّعها
 function askReview(id, on) {
   const t = tasks.find(x => x.id === id); if (!t || t.status !== "doing") return;
-  revTask = { id, on }; $("rform").reset(); $("rprev").innerHTML = "";
+  revTask = { id, on }; $("rform").reset(); clearFile("r");
   $("rh").textContent = on ? "✋ خلصت؟" : "↩️ لسا ما خلصت"; $("rt").textContent = t.title;
-  $("rnl").textContent = on ? "ملاحظة (اختياري)" : "شو الناقص؟ (اختياري)"; $("rclip").hidden = !perm("files");
-  $("rsave").textContent = on ? "ابعت للتأكيد" : "رجّعها"; $("rsave").disabled = false; $("rdlg").classList.add("on");
+  $("rnl").textContent = on ? "ملاحظة (اختياري)" : "شو الناقص؟ (اختياري)"; $("ratt").hidden = !perm("files");
+  $("rsave").textContent = on ? "ابعت للتأكيد" : "رجّعها"; $("rdlg").classList.add("on");
 }
-$("rclip").onclick = () => $("rfile").click();
-$("rfile").onchange = () => { const f = $("rfile").files[0]; $("rprev").innerHTML = f ? `<img src="${URL.createObjectURL(f)}" alt=""> 📷 الصورة جاهزة` : "" };
-$("rcancel").onclick = () => $("rdlg").classList.remove("on");
+$("rcancel").onclick = () => { clearFile("r"); $("rdlg").classList.remove("on") };
 $("rform").onsubmit = async e => {
   e.preventDefault(); const t = tasks.find(x => x.id === revTask?.id), on = revTask?.on; if (!t || t.status !== "doing") return $("rdlg").classList.remove("on");
-  const f = $("rfile").files[0], note = $("rnote").value.trim(); $("rsave").disabled = true;
+  const note = $("rnote").value.trim(), data = await prep($("rform"), "r", "ما زبط المرفق"); if (data === null) return;
   try {
-    const data = f ? await compress(f) : "", b = writeBatch(fs), key = keyOf(t);
+    const b = writeBatch(fs), key = keyOf(t);
     b.update(dc("tasks", t.id), on ? { reviewBy: me.name, reviewUid: me.uid, reviewAt: Date.now() } : { reviewBy: "", reviewUid: "", reviewAt: 0 });
     put(b, { ...newMsg(t.dept, (on ? "✋ خلصت، تأكدوا" : "↩️ لسا ما خلصت") + (note ? ": " + note : "")), parent: key, ...ttlOf(key) }, data);
     logOp(b, on ? "review" : "unreview", { title: t.title, ch: t.dept, task: t.id });
     $("rdlg").classList.remove("on"); b.commit().catch(er => fail("ما انحفظ", er));
-  } catch (er) { $("rprev").textContent = "ما زبطت الصورة: " + (er.message || er); $("rsave").disabled = false }
+  } catch (er) { fail("ما انحفظ", er) }
 };
 $("dclose").onclick = () => $("ddlg").classList.remove("on");
 $("dmine").onclick = () => { $("ddlg").classList.remove("on"); showMine() };
@@ -826,6 +1102,7 @@ $("pform").onsubmit = async e => {
 /* ================= الإدارة ================= */
 function drawAdmin() {
   if (!me || lvl() < 3) return;
+  if (!pdirty) drawAPlant();
   if (!dirty) {
     draft = clone(cfg);
     // الأقسام القديمة اللي كانت حسب المستوى (مشرفين/مدراء) بتتحول لأشخاص محددين
@@ -866,9 +1143,35 @@ $("achs").onclick = e => {
   dirty = true; drawAdmin()
 };
 $("addch").onclick = () => { draft.channels.push({ id: "c" + uid(), name: "قسم جديد", vis: 1 }); dirty = true; drawAdmin(); const ins = $("achs").querySelectorAll(".nm"); ins[ins.length - 1].select() };
+/* الماكنات والورديات */
+let pd = null, pdirty = false;
+function drawAPlant() {
+  if (!me || lvl() < 3) return; if (!pdirty) pd = clone(plantCfg(cfg));
+  const so = v => (cfg.channels.some(c => c.id === v) ? "" : `<option value="${esc(v)}" selected>اختار القسم…</option>`) + cfg.channels.map(c => `<option value="${esc(c.id)}" ${c.id === v ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+  $("pmd").innerHTML = so(pd.machDept); $("psd").innerHTML = so(pd.shiftDept); $("pdirty").textContent = pdirty ? "في تغييرات ما انحفظت" : "";
+  $("amach").innerHTML = pd.machines.map((m, i) => `<div class="arow" data-i="${i}"><input class="nm" data-f="name" value="${esc(m.name)}" aria-label="اسم الماكينة" maxlength="60"><input class="wd" data-f="grp" value="${esc(m.grp || "")}" placeholder="المجموعة (سحب، قص…)" aria-label="المجموعة" maxlength="30"><select data-f="who" aria-label="مسؤول الصيانة"><option value="">👤 بدون مسؤول</option>${activeUsers().filter(u => userSees(u, pd.machDept)).map(u => `<option value="${esc(u.id)}" ${u.id === m.who ? "selected" : ""}>👤 ${esc(u.name)}</option>`).join("")}</select><button type="button" class="ic" data-x="del" aria-label="حذف">🗑</button></div>`).join("") || `<p>ما في ماكنات لسا. ضيف وحدة وحدة، أو الصق القائمة كلها مرة وحدة.</p>`;
+  $("preas").value = pd.reasons.join("، ");
+  $("ashift").innerHTML = pd.shifts.map((s, i) => `<div class="arow" data-i="${i}"><input class="nm" data-f="name" value="${esc(s.name)}" aria-label="اسم الوردية" maxlength="30"><label class="tm">من <input type="time" data-f="from" value="${esc(s.from)}"></label><label class="tm">لـ <input type="time" data-f="to" value="${esc(s.to)}"></label><button type="button" class="ic" data-x="del" aria-label="حذف">🗑</button></div>`).join("");
+}
+const ptouch = () => { pdirty = true; $("pdirty").textContent = "في تغييرات ما انحفظت" };
+for (const [id, k] of [["amach", "machines"], ["ashift", "shifts"]]) {
+  $(id).oninput = $(id).onchange = e => { const r = e.target.closest("[data-i]"), f = e.target.dataset.f; if (r && f) { pd[k][+r.dataset.i][f] = e.target.value; ptouch() } };
+  $(id).onclick = e => { const b = e.target.closest("[data-x]"); if (!b) return; if (k === "shifts" && pd.shifts.length < 2) return; if (!b.classList.contains("warn")) { b.classList.add("warn"); b.textContent = "متأكد؟"; return } pd[k].splice(+b.closest("[data-i]").dataset.i, 1); ptouch(); drawAPlant() };
+}
+$("pmd").onchange = e => { pd.machDept = e.target.value; ptouch(); drawAPlant() }; $("psd").onchange = e => { pd.shiftDept = e.target.value; ptouch() };
+$("preas").oninput = e => { pd.reasons = e.target.value.split(/[،,\n]/).map(x => x.trim()).filter(Boolean).slice(0, 10); ptouch() };
+$("addm").onclick = () => { pd.machines.push({ id: "m" + uid(), name: "", grp: pd.machines.at(-1)?.grp || "", who: "" }); ptouch(); drawAPlant(); $("amach").lastElementChild.querySelector(".nm").focus() };
+$("addsh").onclick = () => { pd.shifts.push({ id: "s" + uid(), name: "وردية جديدة", from: "08:00", to: "16:00" }); ptouch(); drawAPlant() };
+// لصق قائمة: كل ماكينة بسطر، والسطر اللي بيبلّش بـ # هو اسم مجموعة
+$("pasteadd").onclick = () => { let g = ""; const has = new Set(pd.machines.map(m => m.name.trim())); $("pastem").value.split("\n").map(x => x.trim()).filter(Boolean).forEach(l => { if (l[0] === "#") { g = l.slice(1).trim().slice(0, 30); return } const n = l.slice(0, 60); if (!has.has(n)) { has.add(n); pd.machines.push({ id: "m" + uid(), name: n, grp: g, who: "" }) } }); $("pastem").value = ""; $("pastebox").open = false; ptouch(); drawAPlant() };
+$("psave").onclick = async () => {
+  pd.machines = pd.machines.map(m => ({ ...m, name: m.name.trim(), grp: (m.grp || "").trim() })).filter(m => m.name); pd.shifts = pd.shifts.filter(s => s.from && s.to).map(s => ({ ...s, name: s.name.trim() || "وردية" })); if (!pd.reasons.length) pd.reasons = [...DEF.reasons]; if (!pd.shifts.length) pd.shifts = clone(DEF.shifts);
+  const v = clone(pd); pdirty = false; toast("✓ انحفظ", `${v.machines.length} ماكينة، ${v.shifts.length} ورديات`);
+  updateDoc(dc("config", "main"), v).catch(er => { pdirty = true; fail("ما انحفظت الماكنات", er) });
+};
 $("asave").onclick = async () => {
   draft.channels.forEach(c => { c.name = (c.name || "").trim() || "قسم بدون اسم"; if (c.words && !c.words.some(Boolean)) delete c.words });
-  try { await setDoc(dc("config", "main"), { channels: draft.channels, doneRule: draft.doneRule || "all", vis: visMap(draft.channels), acl: aclMap(draft.channels) }); dirty = false; $("adirty").textContent = "✓ انحفظ" }
+  try { await updateDoc(dc("config", "main"), { channels: draft.channels, doneRule: draft.doneRule || "all", vis: visMap(draft.channels), acl: aclMap(draft.channels) }); dirty = false; $("adirty").textContent = "✓ انحفظ" }
   catch (er) { fail("ما انحفظت الإعدادات", er) }
 };
 $("appl").onchange = async e => {
