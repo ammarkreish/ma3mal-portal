@@ -57,9 +57,9 @@
  <details class="apanel" id="sched" hidden><summary>🗓 مهام مجدولة (<span id="schedn">0</span>): بتطلع لحالها بـ "مطلوب" بيومها</summary><div id="schedl"></div></details>
  <div class="cols" id="cols"></div>
 </section>
-<section class="view" id="plant" aria-label="المعمل">
- <div id="pseg" role="group" aria-label="ماكنات أو ورديات"></div>
- <div id="pbody"></div>
+<section class="view" id="hr" aria-label="الموارد البشرية">
+ <div id="hrseg" role="group" aria-label="أقسام الموارد البشرية"></div>
+ <div id="hrbody"></div>
 </section>
 <section class="view" id="search" aria-label="البحث">
  <div class="tbar"><h2>بحث</h2><input id="q" type="search" placeholder="ابحث برسالة أو مهمة أو اسم…" aria-label="بحث"></div>
@@ -67,10 +67,11 @@
 </section>
 <section class="view" id="admin" aria-label="الإدارة">
  <div class="tbar"><h2>⚙️ الإدارة</h2><span id="adirty" style="color:var(--red);font-size:14px"></span><button class="btn" id="asave" type="button">💾 حفظ الأقسام</button></div>
+ <div id="abar" role="navigation" aria-label="أقسام الإدارة"></div>
  <div id="anote"></div>
- <div class="apanel"><h3>الأقسام</h3><p>غيّر الاسم، الترتيب، مين بيشوف القسم، وكلمات حالات المهام فيه. حذف قسم بيخفي رسائله بس ما بيمسحها.</p><div id="achs"></div><button class="ghost" id="addch" type="button" style="margin-top:10px">+ قسم جديد</button></div>
- <div class="apanel"><h3>الأشخاص</h3><p>المدير بيشوف كل شي وبيدخل هالشاشة. المشرف بيشوف أقسام المشرفين. العامل بيشوف الأقسام العامة بس. ولكل شخص بتختار صلاحياته بالتفصيل. تغييرات الأشخاص بتنحفظ فوراً.</p><div id="appl"></div>
-  <form id="addp">
+ <div class="apanel" data-nav="🗂 الأقسام"><h3>الأقسام</h3><p>غيّر الاسم، الترتيب، مين بيشوف القسم، وكلمات حالات المهام فيه. حذف قسم بيخفي رسائله بس ما بيمسحها.</p><div id="achs"></div><button class="ghost" id="addch" type="button" style="margin-top:10px">+ قسم جديد</button></div>
+ <div class="apanel" data-nav="👤 الأشخاص"><h3>الأشخاص</h3><p>المدير بيشوف كل شي وبيدخل هالشاشة. المشرف بيشوف أقسام المشرفين. العامل بيشوف الأقسام العامة بس. ولكل شخص بتختار صلاحياته بالتفصيل. تغييرات الأشخاص بتنحفظ فوراً.</p><div id="appl"></div>
+  <form id="addp" data-nav="+ شخص جديد">
    <input id="pname" placeholder="الاسم (مثلاً: سامر)" aria-label="الاسم" maxlength="30" required>
    <input id="puser" placeholder="اليوزر نيم بالإنجليزي" aria-label="اليوزر نيم" dir="ltr" maxlength="30" required autocapitalize="none" autocomplete="off">
    <input id="ppass" placeholder="كلمة السر" aria-label="كلمة السر (فاضي إذا الحساب موجود بمعمل تاني)" dir="ltr" autocomplete="off">
@@ -81,24 +82,25 @@
   <div class="msg-err" id="perr"></div>
   <div id="pok"></div>
  </div>
- <div class="apanel"><h3>🏭 الماكنات والورديات</h3><p>الماكنات بتطلع بتبويب "المعمل". إذا حطيت مسؤول للماكينة، كل عطل عليها بينعطى إله لحاله.</p>
-  <div class="arow"><label class="tm">قسم الأعطال <select id="pmd"></select></label><label class="tm">قسم الورديات <select id="psd"></select></label></div>
-  <div id="amach"></div>
-  <button class="ghost" id="addm" type="button" style="margin-top:10px">+ ماكينة</button>
-  <details id="pastebox"><summary>📋 لصق قائمة ماكنات مرة وحدة</summary><p>كل ماكينة بسطر. والسطر اللي بيبلّش بـ # هو اسم المجموعة.</p><textarea id="pastem" rows="6" aria-label="قائمة الماكنات"></textarea><button class="ghost" type="button" id="pasteadd">أضف القائمة</button></details>
-  <label class="blk">أسباب الأعطال (بينهم فاصلة، ولحد 10)<input id="preas" maxlength="300"></label>
-  <h4>أوقات الورديات</h4><div id="ashift"></div>
-  <button class="ghost" id="addsh" type="button" style="margin-top:10px">+ وردية</button>
-  <div class="psv"><button class="btn" id="psave" type="button">💾 حفظ الماكنات والورديات</button> <span id="pdirty" style="color:var(--red);font-size:14px"></span></div></div>
- <div class="apanel"><h3>📜 سجل العمليات</h3><p>كل حذف، وكل تغيير حالة، وكل تعديل على الأشخاص، بينحفظ هون باسم اللي عمله ووقته. المهام المحذوفة بتقدر ترجّعها.</p>
-  <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="edit_task">✏️ تعديل مهام</option><option value="review">✋ بلّغ إنه خلّص</option><option value="mach">🏭 حالة ماكينة</option><option value="shift">🔄 تسليم وردية</option><option value="member_edit">⚙️ تعديل صلاحيات</option></select>
+ <div class="apanel" id="ahr" data-nav="👥 الموارد البشرية"><h3>👥 الموارد البشرية</h3><p>مين إله صلاحية هلأ (بتتغيّر من مربعات كل شخص فوق، تحت "الأشخاص"):</p><ul id="hrwho"></ul>
+  <h4>أوقات الدوام</h4><div id="hrsh"></div><button class="ghost" id="hraddsh" type="button">+ وقت دوام</button>
+  <div class="arow"><label class="tm">بينحسب متأخر بعد <input id="hr_gr" type="number" min="0" max="240" inputmode="numeric"> دقيقة</label></div>
+  <label class="pk"><input type="checkbox" id="hr_ph"> العامل بيقدر يسجّل من تلفونه بالرقم الظاهر على شاشة الباب</label>
+  <h4>يوم العطلة الأسبوعية</h4><div class="pks" id="hroff"></div>
+  <h4>العطل الرسمية</h4><p>كل عطلة بسطر، بتبلّش بالتاريخ. مثال: 2027-01-01 رأس السنة</p><textarea id="hr_hol" rows="3" aria-label="العطل الرسمية"></textarea>
+  <h4>أيام الإجازة السنوية حسب سنين الخدمة</h4>
+  <div class="arow"><label class="tm">أول 5 سنين <input id="hr_l1" type="number" min="0" max="365" inputmode="numeric"></label><label class="tm">من 5 لـ 10 <input id="hr_l2" type="number" min="0" max="365" inputmode="numeric"></label><label class="tm">فوق 10 <input id="hr_l3" type="number" min="0" max="365" inputmode="numeric"></label></div>
+  <details class="hlp"><summary>كيف شغّل شاشة الباب؟</summary><p>1. من "شخص جديد" اعمل حساب باسم "شاشة الباب"، عامل، وفعّله بس صلاحية "شاشة باب الدوام". 2. افتح التطبيق بهالحساب على تلفون أو تابلت قديم عند الباب، واتركه مفتوح عالشاحن. 3. كل موظف إله رقم سري من 4 أرقام، بتلاقيه بملفه بالموارد البشرية. للخروج من الشاشة: اكبس على الساعة 5 مرات.</p></details>
+  <button class="btn" id="hrsave" type="button">💾 حفظ إعدادات الموارد</button> <span id="hrdirty" style="color:var(--red);font-size:14px"></span></div>
+ <div class="apanel" data-nav="📜 السجل"><h3>📜 سجل العمليات</h3><p>كل حذف، وكل تغيير حالة، وكل تعديل على الأشخاص، بينحفظ هون باسم اللي عمله ووقته. المهام المحذوفة بتقدر ترجّعها.</p>
+  <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="edit_task">✏️ تعديل مهام</option><option value="review">✋ بلّغ إنه خلّص</option><option value="hr">👥 الموارد البشرية</option><option value="member_edit">⚙️ تعديل صلاحيات</option></select>
   <div id="alog"></div></div>
 </section>
 </main>
 <nav class="tabs" role="tablist" style="padding-bottom:env(safe-area-inset-bottom)">
  <button role="tab" aria-selected="true" data-v="chats">المحادثات <span id="unr"></span></button>
  <button role="tab" aria-selected="false" data-v="tasks">المهام <span id="mine"></span></button>
- <button role="tab" aria-selected="false" data-v="plant" id="planttab" hidden>🏭 المعمل <span id="pstop"></span></button>
+ <button role="tab" aria-selected="false" data-v="hr" id="hrtab" hidden>👥 <span class="lg" id="hrlg">الموارد البشرية</span><span class="sm" id="hrsm">الموظفين</span> <span id="hrn"></span></button>
  <button role="tab" aria-selected="false" data-v="search">🔍 بحث</button>
  <button role="tab" aria-selected="false" data-v="admin" id="admtab" hidden>⚙️ الإدارة</button>
 </nav>
@@ -114,10 +116,7 @@
   <label>المسؤول<select id="twho"></select></label>
   <label>آخر موعد<input id="tdue" type="date"></label>
  </div>
- <div class="row">
-  <label id="trepl">🔁 التكرار<select id="trep"></select></label>
-  <label id="tmachl">🏭 الماكينة<select id="tmach"></select></label>
- </div>
+ <label>🔁 التكرار<select id="trep"></select></label>
  <label id="tshowl">🗓 تذكير: تظهر بتاريخ (اختياري، فاضي = هلأ)<input id="tshow" type="date"></label>
  <div class="quick" id="tquick"><button type="button" class="small" data-d="7">بعد أسبوع</button><button type="button" class="small" data-d="10">بعد 10 أيام</button><button type="button" class="small" data-d="30">بعد شهر</button></div>
  <div class="msg-err" id="tderr"></div>
@@ -133,36 +132,44 @@
  <div class="end"><button class="btn" id="rsave">ابعت للتأكيد</button><button class="ghost" type="button" id="rcancel">إلغاء</button></div>
 </form></div>
 
-<div class="dlg" id="fltdlg"><form id="flform">
- <h3>🔧 بلاغ عطل</h3>
- <label>أي ماكينة؟<select id="flm"></select></label>
- <div class="lb2">شو السبب؟<div class="chips" id="flr"></div></div>
- <div class="lb2">وضع الماكينة<div class="chips" id="fls"></div></div>
- <label>شرح (اختياري)<input id="fltnote" maxlength="1000" autocomplete="off"></label>
- <div class="att" id="fatt"><button class="ghost" type="button" id="fclip">📷 صورة</button><button class="ghost" type="button" id="fmic">🎤 صوت</button><small>اختياري</small></div><input type="file" id="ffile" accept="image/*" hidden>
- <div id="ffileprev" class="fprev"></div>
- <div class="msg-err" id="flerr"></div>
- <div class="end"><button class="btn">ابعت البلاغ</button><button class="ghost" type="button" id="flcancel">إلغاء</button></div>
+<div class="dlg" id="stdlg"><form id="stform">
+ <h3 id="sth">👥 موظف جديد</h3>
+ <label>الاسم<input id="st_name" maxlength="60" required autocomplete="off"></label>
+ <div class="row"><label>الوظيفة<input id="st_job" maxlength="60" autocomplete="off" placeholder="مثلاً: عامل قص"></label><label>القسم<input id="st_grp" maxlength="40" autocomplete="off" list="stgrps" placeholder="مثلاً: القص"></label></div><datalist id="stgrps"></datalist>
+ <div class="row"><label>تاريخ البدء<input id="st_start" type="date"></label><label>نهاية العقد (إذا في)<input id="st_end" type="date"></label></div>
+ <div class="row"><label>الموبايل<input id="st_phone" type="tel" maxlength="25" dir="ltr" autocomplete="off"></label><label>أيام إجازته بالسنة<input id="st_leave" type="number" min="0" max="365" inputmode="numeric" placeholder="لحالها حسب خدمته"></label></div>
+ <div class="row"><label>وقت دوامه<select id="st_sh"></select></label><label>رقمه السري لشاشة الباب<input id="st_pin" inputmode="numeric" maxlength="4" dir="ltr" autocomplete="off"></label></div>
+ <label>حسابه بالتطبيق (إذا عنده)<select id="st_uid"></select></label>
+ <label>ملاحظة (ما بيشوفها غير اللي بيدير الموظفين)<input id="st_note" maxlength="500" autocomplete="off"></label>
+ <div class="msg-err" id="sterr"></div>
+ <div class="end"><button class="btn">حفظ</button><button class="ghost" type="button" id="stcancel">إلغاء</button></div>
+ <div class="end"><button class="ghost" type="button" id="stoff">🚪 ترك العمل</button><button class="ghost" type="button" id="stdel">🗑 حذف</button></div>
 </form></div>
 
-<div class="dlg" id="mdlg"><form onsubmit="return false">
- <h3 id="mdh"></h3>
- <div id="mdb"></div>
- <div class="end"><button class="ghost" type="button" id="mdclose">إغلاق</button></div>
+<div class="dlg" id="lvdlg"><form id="lvform">
+ <h3 id="lvh">🌴 إجازة جديدة</h3>
+ <label id="lvwl">الموظف<select id="lvw"></select></label>
+ <label>نوع الإجازة<select id="lvt"></select></label>
+ <div class="row"><label>من<input id="lvf" type="date" required></label><label>لـ<input id="lvto" type="date" required></label></div>
+ <div id="lvinfo" class="okl" style="text-align:start"></div>
+ <label>ملاحظة (اختياري)<input id="lvn" maxlength="300" autocomplete="off"></label>
+ <div class="msg-err" id="lverr"></div>
+ <div class="end"><button class="btn" id="lvsave">حفظ الإجازة</button><button class="ghost" type="button" id="lvcancel">إلغاء</button></div>
 </form></div>
 
-<div class="dlg" id="shdlg"><form id="shform">
- <h3 id="shh">📝 تسليم وردية</h3>
- <div class="row"><label>الوردية<select id="shs"></select></label><label>يوم<input type="date" id="shd" required></label></div>
- <div class="lb2">📦 الإنتاج بالكيلو<div id="shp"></div><button type="button" class="small" id="shadd">+ صنف تاني</button></div>
- <label>🗑 الهدر بالكيلو<input id="shw" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
- <label>⛔ التوقف (بيتعبّى من الأعطال، وفيك تعدّله)<input id="sht" maxlength="1000" autocomplete="off"></label>
- <label>⚠️ المشاكل<input id="shi" maxlength="1000" autocomplete="off"></label>
- <label>👉 شو لازم تعرف الوردية الجاية؟<input id="shn" maxlength="1000" autocomplete="off"></label>
- <div class="msg-err" id="sherr"></div>
- <div class="end"><button class="btn">سلّم الوردية</button><button class="ghost" type="button" id="shcancel">إلغاء</button></div>
+<div class="dlg" id="tmdlg"><form id="tmform">
+ <h3 id="tmh"></h3><p id="tmd" style="margin:0;color:var(--mute)"></p>
+ <div class="row"><label>دخول<input id="tmi" type="time"></label><label>خروج<input id="tmo" type="time"></label></div>
+ <p class="okl" style="text-align:start">إذا الخروج بعد نص الليل، اكتبه عادي. أي تعديل بينكتب بالسجل.</p>
+ <div class="msg-err" id="tmerr"></div>
+ <div class="end"><button class="btn">حفظ</button><button class="ghost" type="button" id="tmcancel">إلغاء</button></div>
 </form></div>
 
+<div id="gatev" hidden aria-label="شاشة باب الدوام">
+ <div class="gt"><button type="button" id="gclock" aria-label="الساعة"></button><span id="gdate"></span></div>
+ <div id="gwarn"></div><div id="gbox" aria-live="polite"></div><div id="gcode"></div><div id="gphone" aria-live="polite"></div>
+ <div class="gf"><button type="button" class="ghost" id="gfull">⛶ ملء الشاشة</button><button type="button" class="ghost" id="gout" hidden>🚪 تسجيل خروج من الجهاز</button></div>
+</div>
 <div class="dlg" id="ddlg"><form onsubmit="return false">
  <h3>☀️ اليوم عندك</h3>
  <div id="daylist"></div>
