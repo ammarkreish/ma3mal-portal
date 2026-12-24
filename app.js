@@ -78,7 +78,7 @@ const fl = d => { const w = words(d); return { todo: "📌 " + w[0], doing: "⏳
 const lvl = () => me?.role || 0;
 // صلاحيات كل شخص (بيعدّلها المدير من شاشة الإدارة)
 // صلاحيات الموارد البشرية: كل وحدة لحالها، وما بتنعطى تلقائي لحدا غير المدير
-const HRP = [["att", "🗓 يسجّل الدوام"], ["hr", "👥 يدير الموظفين والإجازات"], ["gate", "🚪 شاشة باب الدوام بس (لجهاز، مش لشخص)"]];
+const HRP = [["att", "🗓 يسجّل الحضور (بتاب لحاله)"], ["hr", "👥 يدير الموظفين والإجازات"], ["gate", "🚪 شاشة باب الدوام بس (لجهاز، مش لشخص)"]];
 const PERMS = [["task", "📌 ينشئ مهام"], ["done", "✅ يعلّم تم"], ["del", "🗑 يحذف مهام"], ["pin", "📍 يثبّت رسائل"], ["files", "📎 يبعت صور وصوت"], ...HRP];
 const DEFP = (role, k) => role >= 3 || k === "task" || k === "files" || (role >= 2 && !HRP.some(x => x[0] === k));
 const permOf = (u, k) => u.role >= 3 ? true : typeof u.perms?.[k] === "boolean" ? u.perms[k] : DEFP(u.role, k);
@@ -328,11 +328,11 @@ $("fform").onsubmit = async e => {
   newFactoryOps(b, f, n, { uid: me.uid, name: me.name, username: me.username });
   try { await b.commit(); ls.set("fac_" + me.uid, f); location.reload() } catch (er) { $("ferr").textContent = "ما انعمل: " + (er.message || er) }
 };
-const ACT = { status: "غيّر حالة", done: "✅ علّم تم", reopen: "↩️ رجّع مهمة", del_task: "🗑 حذف مهمة", restore: "♻️ استرجع مهمة", del_msg: "🗑 حذف رسالة", new_task: "📌 مهمة جديدة", edit_task: "✏️ عدّل مهمة", review: "✋ بلّغ إنه خلّص", unreview: "↩️ قال لسا ما خلصت", mach: "🏭 غيّر حالة ماكينة", shift: "🔄 سلّم وردية", shift_edit: "✏️ عدّل تسليم وردية", shift_recv: "✋ استلم وردية", staff_add: "👥 ضاف موظف", staff_edit: "👥 عدّل موظف", staff_del: "👥 حذف موظف", leave_new: "🌴 طلب إجازة", leave_ok: "🌴 وافق على إجازة", leave_no: "🌴 رفض إجازة", leave_x: "🌴 ألغى إجازة", staff_time: "🕗 عدّل وقت دوام", hr_cfg: "⚙️ عدّل إعدادات الموارد البشرية", member_add: "👤 ضاف شخص", member_edit: "⚙️ عدّل صلاحيات", member_off: "⏸ وقّف/فعّل شخص", member_del: "🗑 شال شخص" };
+const ACT = { status: "غيّر حالة", done: "✅ علّم تم", reopen: "↩️ رجّع مهمة", del_task: "🗑 حذف مهمة", restore: "♻️ استرجع مهمة", del_msg: "🗑 حذف رسالة", new_task: "📌 مهمة جديدة", edit_task: "✏️ عدّل مهمة", review: "✋ بلّغ إنه خلّص", unreview: "↩️ قال لسا ما خلصت", mach: "🏭 غيّر حالة ماكينة", shift: "🔄 سلّم وردية", shift_edit: "✏️ عدّل تسليم وردية", shift_recv: "✋ استلم وردية", staff_add: "👥 ضاف موظف", staff_edit: "👥 عدّل موظف", staff_del: "👥 حذف موظف", leave_new: "🌴 طلب إجازة", leave_ok: "🌴 وافق على إجازة", leave_no: "🌴 رفض إجازة", leave_x: "🌴 ألغى إجازة", staff_time: "🕗 عدّل وقت دوام", att_edit: "🗓 عدّل حضور يوم مضى", hr_cfg: "⚙️ عدّل إعدادات الموارد البشرية", member_add: "👤 ضاف شخص", member_edit: "⚙️ عدّل صلاحيات", member_off: "⏸ وقّف/فعّل شخص", member_del: "🗑 شال شخص" };
 function drawLog() {
   if (!me || lvl() < 3) return;
   const f = $("lfilter").value;
-  const list = logs.filter(l => !f || l.act === f || (f === "del" && /^del_/.test(l.act)) || (f === "hr" && /^(staff|leave|hr)_/.test(l.act)));
+  const list = logs.filter(l => !f || l.act === f || (f === "del" && /^del_/.test(l.act)) || (f === "hr" && /^(staff|leave|hr|att)_/.test(l.act)));
   $("alog").innerHTML = list.length ? list.slice(0, 100).map(l => `<div class="lrow"><b>${esc(l.who)}</b> ${ACT[l.act] || esc(l.act)}${l.title ? `: <span class="lt">${esc(String(l.title).slice(0, 120))}</span>` : ""}${l.to ? ` ← ${esc(l.to)}` : ""}${l.ch ? ` <small># ${esc(chName(l.ch))}</small>` : ""} <small>${fmt(l.at)}</small>${l.act === "del_task" && l.task ? ` <button class="small" data-restore="${esc(l.task)}" data-prev="${esc(l.prev || "todo")}">♻️ استرجاع</button>` : ""}</div>`).join("") : `<div class="lrow">ما في عمليات لسا.</div>`;
 }
 $("lfilter").onchange = drawLog;
@@ -421,14 +421,14 @@ async function loadFile(id) {
   try {
     const c = await window.caches?.open(IMGS).catch(() => null), hit = await c?.match(imgUrl(id));
     let d = hit ? await hit.text() : "";
-    if (!d) { const s = await getDoc(dc("files", id)); count(s); d = s.data()?.data; if (OKF(d)) c?.put(imgUrl(id), new Response(d)).catch(() => { }) }
-    fileCache[id] = OKF(d) ? d : ""; drawMsgs();
+    if (!d) { const s = await getDoc(dc(id.startsWith("note_") ? "attend" : "files", id)); count(s); d = s.data()?.data; if (OKF(d)) c?.put(imgUrl(id), new Response(d)).catch(() => { }) }
+    fileCache[id] = OKF(d) ? d : ""; drawMsgs(); if (id.startsWith("note_")) drawHr();
   } catch { fileCache[id] = "" }
 }
 // تشغيل الصوت: مشغّل واحد لكل الصفحة، حتى ما يوقف لما ينعاد رسم الرسايل
 const player = new Audio(), play = { id: "", wait: false };
 function blobUrl(d) { const [h, b] = d.split(","), s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return URL.createObjectURL(new Blob([u], { type: h.match(/^data:(audio\/[^;,]+)/)?.[1] || "audio/mp4" })) }
-function playStop() { player.pause(); if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src); play.id = ""; play.wait = false; drawMsgs() }
+function playStop() { player.pause(); if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src); const n = play.id.startsWith("note_"); play.id = ""; play.wait = false; drawMsgs(); if (n) drawHr() }
 player.onended = () => { if (!play.wait) playStop() };  // الملف الفاضي اللي بيفتح المشغّل كمان بيخلص، فمنتجاهله
 async function playVoice(id) {
   if (play.id === id) return playStop();
@@ -436,14 +436,14 @@ async function playVoice(id) {
   play.id = id;
   if (!fileCache[id]) {
     // الآيفون بيسمح بالصوت بس مع اللمسة نفسها، فمنفتح المشغّل قبل ما يوصل الملف
-    play.wait = true; player.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA="; player.play().catch(() => { }); drawMsgs();
+    play.wait = true; player.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA="; player.play().catch(() => { }); drawMsgs(); drawHr();
     await loadFile(id);
     if (play.id !== id) return;
     if (!fileCache[id]) { delete fileCache[id]; playStop(); return toast("ما قدرت أحمّل الصوت", "تأكد من النت وجرّب مرة تانية") }
   }
   play.wait = false; player.src = blobUrl(fileCache[id]);
   try { await player.play() } catch (e) { if (e.name !== "AbortError") { playStop(); e.name === "NotSupportedError" ? toast("هالجهاز ما بيقدر يشغّل هالتسجيل", "حدّث نظام الجهاز وجرّب مرة تانية") : toast("ما اشتغل الصوت", "اضغط عليه مرة تانية") } return }
-  drawMsgs();
+  drawMsgs(); drawHr();
 }
 function badge(m) {
   const t = tasks.find(x => x.msg === m.id);
@@ -620,20 +620,24 @@ async function addTask(id, t, b0) {
 /* ================= الموارد البشرية ================= */
 // staff/{id}: الاسم والوظيفة. staffp/{id}: المعلومات الخاصة (موبايل، عقد، ملاحظة)
 // attend/{يوم}: دوام اليوم كله بمستند واحد، فالشهر كله 31 قراءة بالكتير:
-//   m = الحالة، t = الوقت {i دخول، o خروج، a بداية دوامه، z نهايته، b استراحة}
+//   m = الحالة، n = سبب الغياب المبرر، nt = ملاحظات المشرف، t = الوقت {i دخول، o خروج، a بداية دوامه، z نهايته، b استراحة}
 // punch: تسجيل العامل من تلفونه. pins: الرقم السري لشاشة الباب. gate/now: الرقم المتغيّر على شاشة الباب
 // leaves: الإجازات. ما في أي شي مالي هون: لا رواتب ولا سلف ولا خصومات
 const MON = ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"];
 const WD = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 const ATT = { p: ["✅", "حاضر"], l: ["⏰", "متأخر"], a: ["❌", "غايب"], v: ["🌴", "إجازة"] };
+// الغياب: a = لسا ما تحدد، u = غير مبرر، e = مبرر (وسببه بـ n). التلاتة غياب
+const ABS = { u: "غير مبرر", e: "مبرر" }, isAbs = k => k === "a" || k in ABS, WHY = ["مرض", "ظرف عائلي", "استأذن قبل", "مواصلات", "سبب تاني"];
 const LV = { y: "سنوية", s: "مرضية", e: "طارئة", o: "غيرها" }, LVS = { new: "⏳ بانتظار الموافقة", ok: "✅ موافق عليها", no: "❌ مرفوضة", x: "ملغية" };
 const SHD = [{ id: "s1", name: "صباحي", from: "08:00", to: "16:00" }, { id: "s2", name: "مسائي", from: "16:00", to: "00:00" }, { id: "s3", name: "ليلي", from: "00:00", to: "08:00" }];
 let hrSeg = "", hrDay = "", attView = "day", tmId = "", pcErr = "", hrLeft = false, stId = "", mySt = null, mineAsked = false, lvPick = "";
 let staff = [], priv = {}, att = {}, lvNew = [], lvYear = [], lvMine = [], pins = {}, myP = [];
 const hrSubs = {}, hrOk = {};
-const hrCan = k => perm(k), hrTeam = () => perm("hr") || perm("att");
+const hrCan = k => perm(k);
 const hrCfg = () => { const h = cfg.hr || {}; return { off: Array.isArray(h.off) ? h.off : [5], l1: h.l1 ?? 14, l2: h.l2 ?? 21, l3: h.l3 ?? 30, sh: h.sh?.length ? h.sh : SHD, gr: h.gr ?? 10, hol: h.hol || [], ph: h.ph !== false } };
-function hrOff() { Object.keys(hrSubs).forEach(k => { hrSubs[k].off(); delete hrSubs[k]; delete hrOk[k] }); staff = []; priv = {}; att = {}; lvNew = []; lvYear = []; lvMine = []; pins = {}; myP = []; mySt = null; mineAsked = false; hrSeg = hrDay = ""; attView = "day"; hrLeft = false }
+function hrOff() { Object.keys(hrSubs).forEach(k => { hrSubs[k].off(); delete hrSubs[k]; delete hrOk[k] }); staff = []; priv = {}; att = {}; lvNew = []; lvYear = []; lvMine = []; pins = {}; myP = []; mySt = null; mineAsked = false; hrSeg = hrDay = ""; attView = "day"; hrLeft = false; supBack = 0; supGrp = null; noteFor = "" }
+// شاشة الباب اختيارية: طالما ما في حساب إلها، ما منعرض أي شي بيخصها
+const gateOn = () => Object.values(users).some(u => u.active && u.role < 3 && u.perms?.gate === true);
 // اشتراك واحد لكل نوع. إذا تغيّر المفتاح (شهر أو سنة) منبدّله
 function hrSub(k, key, q, set) {
   if (hrSubs[k]?.key === key) return; hrSubs[k]?.off(); hrOk[k] = false; set([], []);
@@ -686,16 +690,17 @@ function hrStart() {
 function subMine() {
   hrSub("mine", FID, query(col("leaves"), where("uid", "==", me.uid)), (l, ch) => { lvMine = l; ch.forEach(c => { const v = c.doc.data(); if (c.type === "modified" && (v.status === "ok" || v.status === "no") && v.decUid !== me.uid) toast("🌴 إجازتك " + LVS[v.status], v.from + (v.decNote ? " · " + v.decNote : ""), () => { hrSeg = "my"; show("hr") }) }) });
 }
-const hrSegs = () => [hrCan("hr") && ["main", "📊 الرئيسية"], (hrCan("hr") || hrCan("att")) && ["att", "🗓 الدوام"], hrCan("hr") && ["staff", "👥 الموظفين"], hrCan("hr") && ["leave", "🌴 الإجازات"], mySt && ["my", "🙋 دوامي"]].filter(Boolean);
+const hrSegs = () => [hrCan("hr") && ["main", "📊 الرئيسية"], hrCan("hr") && ["att", "🗓 الدوام"], hrCan("hr") && ["staff", "👥 الموظفين"], hrCan("hr") && ["leave", "🌴 الإجازات"], mySt && ["my", gateOn() ? "🙋 دوامي" : "🌴 إجازاتي"]].filter(Boolean);
 let hrForce = false;
 function drawHr() {
-  if (!me) return; const segs = hrSegs(), only = segs.length === 1 && segs[0][0] === "my"; $("hrtab").hidden = !segs.length;
-  $("hrlg").textContent = only ? "دوامي" : "الموارد البشرية"; $("hrsm").textContent = only ? "دوامي" : "الموظفين"; $("hrn").innerHTML = lvNew.length ? `<span class="dot">${lvNew.length}</span>` : "";
+  if (!me) return; drawAtt(); const segs = hrSegs(), only = segs.length === 1 && segs[0][0] === "my"; $("hrtab").hidden = !segs.length;
+  const own = gateOn() ? "دوامي" : "إجازاتي"; $("hrlg").textContent = only ? own : "الموارد البشرية"; $("hrsm").textContent = only ? own : "الموظفين"; $("hrn").innerHTML = lvNew.length ? `<span class="dot">${lvNew.length}</span>` : "";
   const on = $("hr").classList.contains("on"); if (!segs.length) { ["stdlg", "lvdlg", "tmdlg"].forEach(i => $(i).classList.remove("on")); if (on) show("chats"); return } if (!on) return;
   if (!segs.some(s => s[0] === hrSeg)) hrSeg = segs[0][0];
+  if (!hrCan("hr")) { ["priv", "pins", "year"].forEach(k => { hrSubs[k]?.off(); delete hrSubs[k]; delete hrOk[k] }); priv = {}; pins = {}; lvYear = [] }
   hrDay = hrDay || today(); if (hrSeg === "main") hrDay = today();
   const need = [], mo = hrDay.slice(0, 7), yr = today().slice(0, 4);
-  if (hrTeam() && hrSeg !== "my") { need.push("staff"); hrSub("staff", FID, col("staff"), l => staff = l) }
+  if (hrCan("hr") && hrSeg !== "my") { need.push("staff"); hrSub("staff", FID, col("staff"), l => staff = l) }
   if (hrCan("hr") && (hrSeg === "main" || hrSeg === "staff")) { need.push("priv", "pins"); hrSub("priv", FID, col("staffp"), l => priv = Object.fromEntries(l.map(x => [x.id, x]))); hrSub("pins", FID, col("pins"), l => pins = Object.fromEntries(l.map(x => [x.id, x.pin]))) }
   if (hrSeg === "main" || hrSeg === "att") { need.push("att"); hrSub("att", FID + mo, query(col("attend"), where("mo", "==", mo)), l => att = Object.fromEntries(l.map(x => [x.id, x]))) }
   if (hrSeg === "leave") { need.push("year"); hrSub("year", FID + yr, query(col("leaves"), where("yr", "==", yr)), l => lvYear = l) }
@@ -714,69 +719,89 @@ const kpi = l => `<div class="kp k${l.length}">${l.map(([n, t, c]) => `<div clas
 const moBar = () => { const [y, m] = hrDay.split("-"); return `<div class="pbar"><button type="button" class="small" data-mo="-1" aria-label="الشهر اللي قبله">▶</button><b>${MON[m - 1]} ${y}</b><button type="button" class="small" data-mo="1" ${hrDay.slice(0, 7) === today().slice(0, 7) ? "disabled" : ""} aria-label="الشهر اللي بعده">◀</button></div>` };
 /* ---------- الرئيسية ---------- */
 function hrMain() {
-  const td = today(), l = working(td), m = att[td]?.m || {}, n = k => l.filter(x => m[x.id] === k).length, un = l.filter(x => !m[x.id]).length, off = isOff(td), al = [];
-  const soon = addDays(td, 30), ends = l.filter(x => priv[x.id]?.end && priv[x.id].end <= soon), days = pastDays(), abs = l.map(x => [x, hrSum(days, x.id).a]).filter(x => x[1] >= 3).sort((a, b) => b[1] - a[1]);
+  const td = today(), l = working(td), m = att[td]?.m || {}, n = k => l.filter(x => m[x.id] === k).length, un = l.filter(x => !m[x.id]).length, ab = l.filter(x => isAbs(m[x.id])).length, off = isOff(td), al = [];
+  const soon = addDays(td, 30), ends = l.filter(x => priv[x.id]?.end && priv[x.id].end <= soon), days = pastDays(), abs = l.map(x => [x, hrSum(days, x.id)]).filter(x => x[1].a >= 3).sort((a, b) => b[1].a - a[1].a), und = undec(days);
   const free = activeUsers().filter(u => !staff.some(x => x.uid === u.id)).length, gone = lvl() >= 3 ? staff.filter(x => x.on === false && x.uid && users[x.uid]?.active) : [];
   if (lvNew.length) al.push(["leave", "🌴", `${lvNew.length === 1 ? "طلب إجازة" : lvNew.length + " طلبات إجازة"} بانتظار الموافقة`, lvNew.map(v => v.name).join("، ")]);
   const c = hrCfg(), forgot = Object.values(days).flatMap(d => Object.entries(d.t || {}).filter(([, t]) => t.i && !t.o && Date.now() - t.i > 576e5).map(([id]) => [id, d.day])).filter(([id]) => stName(id)), lateNow = l.filter(x => lateOf(att[td]?.t?.[x.id], c.gr));
   // أيام مضت من هالشهر وفيها موظفين بدون حالة (من أول يوم انسجّل فيه دوام)
   const first = Object.keys(days).sort()[0], holes = []; if (first) for (let d = first; d < td; d = addDays(d, 1)) if (!isOff(d) && working(d).some(x => !att[d]?.m?.[x.id])) holes.push(d);
   if (holes.length) al.push(["hole:" + holes[0], "📅", holes.length === 1 ? "يوم دوامه ناقص" : `${holes.length} أيام دوامها ناقص`, holes.slice(0, 6).map(d => `${WD[dOf(d).getDay()]} ${+d.slice(8)}`).join("، ") + ". كمّلها حتى تطلع النسب صح"]);
+  [td, addDays(td, -1)].forEach((d, i) => { const n = notesOf(att[d]); if (n.length) al.push(["hole:" + d, "📝", `${n.length === 1 ? "ملاحظة" : n.length + " ملاحظات"} من المشرف ${i ? "مبارح" : "اليوم"}`, n.map(x => (x.s ? stName(x.s) + ": " : "") + noteTxt(x)).join(" · ").slice(0, 160)]) });
+  if (und.length) al.push(["hole:" + und[0][1], "❓", "غياب لسا ما تحدد مبرر أو لا", und.slice(0, 8).map(([n, d]) => `${n} (${+d.slice(8)}/${+d.slice(5, 7)})`).join("، ")]);
   if (forgot.length) al.push(["hole:" + forgot[0][1], "🚪", "نسيوا يسجّلوا خروج", forgot.map(([id, d]) => `${stName(id)} (${+d.slice(8)}/${+d.slice(5, 7)})`).join("، ")]);
   if (lateNow.length) al.push(["att", "⏰", "تأخروا اليوم", lateNow.map(x => `${x.name} (${dur(lateOf(att[td].t[x.id], c.gr))})`).join("، ")]);
   if (un && !off) al.push(["att", "🗓", `ما انسجّل دوام ${un === l.length ? "اليوم لسا" : un + " من الموظفين اليوم"}`, un === l.length ? "" : l.filter(x => !m[x.id]).map(x => x.name).join("، ")]);
-  if (abs.length) al.push(["mon", "❌", "غياب 3 أيام أو أكثر هالشهر", abs.map(([x, c]) => `${x.name} (${c})`).join("، ")]);
+  if (abs.length) al.push(["mon", "❌", "غياب 3 أيام أو أكثر هالشهر", abs.map(([x, c]) => `${x.name} (${c.a}${c.u ? `، منها ${c.u} غير مبرر` : ""})`).join("، ")]);
   if (ends.length) al.push(["staff", "📄", "عقود خلصت أو بتخلص خلال شهر", ends.map(x => `${x.name} (${priv[x.id].end})`).join("، ")]);
   if (gone.length) al.push(["adm", "🔒", "تركوا العمل وحسابهم لسا شغّال", gone.map(x => x.name).join("، ") + ". وقّف الحساب من الإدارة"]);
   if (free) al.push(["staff", "👤", `${free === 1 ? "حساب واحد بالتطبيق مش مربوط" : free + " حسابات بالتطبيق مش مربوطين"} بملف موظف`, ""]);
   if (seeDept("hr")) { const c = tasks.filter(t => t.dept === "hr" && t.status !== "done" && !isLater(t)).length; if (c) al.push(["dep", "📌", `${c === 1 ? "مهمة مفتوحة" : c + " مهام مفتوحة"} بقسم ${chName("hr")}`, ""]) }
   const [ml] = monRows(), T = addC(ml.map(x => x.c)), here = n("p") + n("l"), mk = l.length - un;
   return `<p class="okl">${WD[dOf(td).getDay()]} ${dOf(td).getDate()} ${MON[dOf(td).getMonth()]}${off ? " · يوم عطلة" : ""}</p>
-  ${kpi([[l.length, "موظف"], [here, "حاضر"], [n("a"), "غايب", n("a") ? "bad" : ""], [n("v"), "إجازة"]])}
-  ${kpi([[pct(here, mk), "دوام اليوم"], [pct(T.P, expc(T)), "دوام الشهر"], [pct(T.A, expc(T)), "غياب الشهر", T.A ? "bad" : ""], [pct(T.P - T.L, T.P), "عالوقت"]])}
+  ${kpi([[l.length, "موظف"], [here, "حاضر"], [ab, "غايب", ab ? "bad" : ""], [n("v"), "إجازة"]])}
+  ${kpi([[pct(here, mk), "دوام اليوم"], [pct(T.P, expc(T)), "دوام الشهر"], [pct(T.E, expc(T)), "غياب مبرر"], [pct(T.U, expc(T)), "غير مبرر", T.U ? "bad" : ""]])}
   <div class="qb"><button type="button" class="btn" data-go="att">🗓 سجّل الدوام</button><button type="button" class="ghost" data-lv="1">🌴 إجازة</button><button type="button" class="ghost" data-add="1">+ موظف</button></div>
   <h3 class="ph">بدها انتباهك</h3>${al.map(([k, i, t, s]) => `<button type="button" class="res al" data-al="${k}"><span>${i}</span><span><b>${esc(t)}</b>${s ? `<small>${esc(s)}</small>` : ""}</span></button>`).join("") || `<p class="okl">✓ كل شي تمام، ما في شي بدو متابعة.</p>`}
   ${expc(T) ? grpTable(ml) : ""}`;
 }
 /* ---------- الدوام ---------- */
 const attTog = () => `<div class="sg2" role="group" aria-label="يوم أو شهر"><button type="button" data-av="day" aria-pressed="${attView === "day"}">باليوم</button><button type="button" data-av="month" aria-pressed="${attView === "month"}">ملخص الشهر</button></div>`;
+// كبسات الحضور. إذا غايب بيطلع تحتها: مبرر أو غير مبرر، وسبب المبرر
+function attBtns(x, D, ks) {
+  const k = D?.m?.[x.id], ab = isAbs(k), w = D?.n?.[x.id], id = esc(x.id);
+  return `<div class="ats n${ks.length}" role="group" aria-label="دوام ${esc(x.name)}">${ks.map(q => `<button type="button" class="at ${q}" data-st="${id}" data-k="${q}" aria-pressed="${q === "a" ? ab : k === q}"><i>${ATT[q][0]}</i>${ATT[q][1]}</button>`).join("")}</div>` + (!ab ? "" :
+    `<div class="abk${k === "a" ? " ask" : ""}" role="group" aria-label="غياب ${esc(x.name)}"><span>الغياب:</span>${Object.entries(ABS).map(([q, t]) => `<button type="button" class="at ${q}" data-ab="${id}" data-k="${q}" aria-pressed="${k === q}">${t}</button>`).join("")}</div>` +
+    (k === "e" ? `<div class="why" role="group" aria-label="سبب غياب ${esc(x.name)}">${WHY.map(t => `<button type="button" data-why="${id}" data-w="${t}" aria-pressed="${w === t}">${t}</button>`).join("")}</div>` : ""));
+}
+// ملاحظات المشرف: على اليوم كله (s فاضي) أو على موظف. الصوت بمستند لحاله بنفس المجموعة (note_…)، فما بيقدر يقراه غير اللي إله علاقة بالحضور
+const notesOf = (D, sid) => Object.entries(D?.nt || {}).map(([id, n]) => ({ id, ...n })).filter(n => sid === undefined || (n.s || "") === sid).sort((a, b) => a.at - b.at);
+const noteTxt = n => n.x || "🎤 ملاحظة صوتية";
+const notesHtml = l => l.length ? `<div class="nts">${l.map(n => `<div class="nt"><div>${n.x ? `<p>${esc(n.x)}</p>` : ""}${n.f ? fileHtml({ fileId: n.f, vs: n.v || 1 }) : ""}<small>📝 ${esc(n.by)} ${hm(n.at)}</small></div>${n.uid === me.uid || perm("hr") ? `<button type="button" data-nx="${esc(n.id)}" aria-label="حذف الملاحظة">🗑</button>` : ""}</div>`).join("")}</div>` : "";
+// الملاحظات العامة، ومعها ملاحظات أي موظف مش ظاهر بالقائمة
+const dayNotes = (D, l) => { const n = notesOf(D).filter(x => !x.s || !l.some(e => e.id === x.s)).map(x => x.s ? { ...x, x: `${stName(x.s) || "موظف"}: ${x.x || ""}` } : x); return n.length ? `<h3 class="ph">📝 ملاحظات اليوم</h3>${notesHtml(n)}` : "" };
+function noteDel(b, day) { const n = notesOf(att[day]).find(x => x.id === b.dataset.nx); if (n && twoTap(b, "حذف؟")) saveAtt(day, { nt: { [n.id]: deleteField() } }, { title: `${n.s ? stName(n.s) + " " : ""}${day}`, to: `حذف ملاحظة ${n.by}: ${noteTxt(n)}`.slice(0, 300) }) }
+// غيابات لسا ما تحدد إذا مبررة: [الاسم، اليوم]
+const undec = days => Object.values(days).flatMap(D => Object.entries(D.m || {}).filter(([id, k]) => k === "a" && stName(id)).map(([id]) => [stName(id), D.day])).sort((a, b) => a[1].localeCompare(b[1]));
 function hrDayHtml() {
-  const l = working(hrDay), m = att[hrDay]?.m || {}, n = k => l.filter(x => m[x.id] === k).length, un = l.filter(x => !m[x.id]).length, d = dOf(hrDay), last = hrDay >= today(), g = hrCfg().gr;
+  const l = working(hrDay), m = att[hrDay]?.m || {}, n = k => l.filter(x => m[x.id] === k).length, ab = l.filter(x => isAbs(m[x.id])).length, un = l.filter(x => !m[x.id]).length, d = dOf(hrDay), last = hrDay >= today(), g = hrCfg().gr;
   return attTog() + `<div class="pbar"><button type="button" class="small" data-day="-1" aria-label="اليوم اللي قبله">▶</button><b>${last ? "اليوم، " : ""}${WD[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}${isOff(hrDay) ? " (عطلة)" : ""}</b><button type="button" class="small" data-day="1" ${last ? "disabled" : ""} aria-label="اليوم اللي بعده">◀</button></div>
-  ${kpi([[l.length, "موظف"], [n("p") + n("l"), "حاضر"], [n("a"), "غايب", n("a") ? "bad" : ""], [n("v"), "إجازة"]])}
-  ${un ? `<div class="qb"><button type="button" class="btn" data-all="p">✅ ${un === l.length ? "الكل حاضر" : `الباقي حاضرين (${un})`}</button>${un < l.length ? `<button type="button" class="ghost" data-all="a">❌ الباقي غايبين (${un})</button>` : ""}</div>` : l.length ? `<p class="okl">✓ انسجّل دوام الكل${att[hrDay]?.by ? ` · آخر تسجيل ${esc(att[hrDay].by)}` : ""}</p>` : ""}` +
-    byGrp(l, x => { const t = att[hrDay]?.t?.[x.id], L = lateOf(t, g), E = earlyOf(t, g); return `<div class="hrow"><div class="hn"><b>${esc(x.name)}</b>${x.job ? `<small>${esc(x.job)}</small>` : ""}${L || E ? `<small class="bad">${[L && "تأخر " + dur(L), E && "طلع بكير " + dur(E)].filter(Boolean).join(" · ")}</small>` : ""}</div><button type="button" class="tmb" data-tm="${esc(x.id)}" aria-label="وقت دخول وخروج ${esc(x.name)}">${t?.i ? `🕗 <bdi>${hm(t.i)}</bdi> لـ <bdi>${t.o ? hm(t.o) : "…"}</bdi>${t.o ? ` (${dur(workOf(t))})` : ""}` : "+ وقت"}</button><div class="ats" role="group" aria-label="دوام ${esc(x.name)}">${Object.entries(ATT).map(([k, [i, t]]) => `<button type="button" class="at ${k}" data-st="${esc(x.id)}" data-k="${k}" aria-pressed="${m[x.id] === k}"><i>${i}</i>${t}</button>`).join("")}</div></div>` });
+  ${kpi([[l.length, "موظف"], [n("p") + n("l"), "حاضر"], [ab, "غايب", ab ? "bad" : ""], [n("v"), "إجازة"]])}
+  ${un ? `<div class="qb"><button type="button" class="btn" data-all="p">✅ ${un === l.length ? "الكل حاضر" : `الباقي حاضرين (${un})`}</button>${un < l.length ? `<button type="button" class="ghost" data-all="a">❌ الباقي غايبين (${un})</button>` : ""}</div>` : l.length ? `<p class="okl">✓ انسجّل دوام الكل${att[hrDay]?.by ? ` · آخر تعديل ${esc(att[hrDay].by)}` : ""}</p>` : ""}${dayNotes(att[hrDay], l)}` +
+    byGrp(l, x => { const t = att[hrDay]?.t?.[x.id], L = lateOf(t, g), E = earlyOf(t, g); return `<div class="hrow"><div class="hn"><b>${esc(x.name)}</b>${x.job ? `<small>${esc(x.job)}</small>` : ""}${L || E ? `<small class="bad">${[L && "تأخر " + dur(L), E && "طلع بكير " + dur(E)].filter(Boolean).join(" · ")}</small>` : ""}</div><button type="button" class="tmb" data-tm="${esc(x.id)}" aria-label="وقت دخول وخروج ${esc(x.name)}">${t?.i ? `🕗 <bdi>${hm(t.i)}</bdi> لـ <bdi>${t.o ? hm(t.o) : "…"}</bdi>${t.o ? ` (${dur(workOf(t))})` : ""}` : "+ وقت"}</button>${attBtns(x, att[hrDay], ["p", "l", "a", "v"])}${notesHtml(notesOf(att[hrDay], x.id))}</div>` });
 }
 // ملخص الشهر لموظف. النسب من أيام الشغل بس: أيام العطلة والأيام اللي ما انسجّلت ما بتدخل بالحساب
+// الحرف الصغير = أيام، والكبير = أيام الشغل بس (للنسب)
+const SUM0 = () => ({ p: 0, l: 0, a: 0, e: 0, u: 0, v: 0, lm: 0, w: 0, P: 0, A: 0, E: 0, U: 0, V: 0, L: 0 });
 function hrSum(days, id) {
-  const c = { p: 0, l: 0, a: 0, v: 0, lm: 0, w: 0, P: 0, A: 0, V: 0, L: 0 }, g = hrCfg().gr;
-  Object.entries(days).forEach(([d, D]) => { const k = D.m?.[id]; if (!(k in ATT)) return; c[k]++; const t = D.t?.[id]; if (k === "p" || k === "l") { c.lm += lateOf(t, g) + earlyOf(t, g); c.w += workOf(t) } if (!isOff(d)) c[k === "a" ? "A" : k === "v" ? "V" : "P"]++, k === "l" && c.L++ });
+  const c = SUM0(), g = hrCfg().gr;
+  Object.entries(days).forEach(([d, D]) => { const k = D.m?.[id]; if (!(k in ATT) && !(k in ABS)) return; if (isAbs(k)) { c.a++; if (k !== "a") c[k]++ } else c[k]++; const t = D.t?.[id]; if (k === "p" || k === "l") { c.lm += lateOf(t, g) + earlyOf(t, g); c.w += workOf(t) } if (!isOff(d)) { c[isAbs(k) ? "A" : k === "v" ? "V" : "P"]++; if (k === "l") c.L++; if (k in ABS) c[k.toUpperCase()]++ } });
   return c;
 }
 // نسبة الدوام = أيام الحضور من (الحضور + الغياب + الإجازة)
 const pct = (n, d) => d ? Math.round(1000 * n / d) / 10 + "%" : "·", expc = c => c.P + c.A + c.V;
-const addC = l => l.reduce((s, x) => { Object.keys(s).forEach(k => s[k] += x[k]); return s }, { p: 0, l: 0, a: 0, v: 0, lm: 0, w: 0, P: 0, A: 0, V: 0, L: 0 });
+const addC = l => l.reduce((s, x) => { Object.keys(s).forEach(k => s[k] += x[k]); return s }, SUM0());
 const pastDays = () => Object.fromEntries(Object.entries(att).filter(([d]) => d <= today()));
-const monRows = () => { const days = pastDays(); return [sortSt(staff.map(x => ({ ...x, c: hrSum(days, x.id) })).filter(x => x.on !== false || x.c.p + x.c.l + x.c.a + x.c.v)), Object.keys(days).length] };
+const monRows = () => { const days = pastDays(); return [sortSt(staff.map(x => ({ ...x, c: hrSum(days, x.id) })).filter(x => x.on !== false || x.c.p + x.c.l + x.c.a + x.c.v)), Object.values(days).filter(d => Object.keys(d.m || {}).length).length] };
 const grpRows = l => { const g = {}; l.forEach(x => (g[x.grp || "بدون قسم"] ||= []).push(x.c)); return Object.entries(g).map(([k, c]) => [k, c.length, addC(c)]) };
-const grpTable = l => { const g = grpRows(l); return g.length > 1 ? `<h3 class="ph">نسب الأقسام</h3><div class="tw"><table class="hrt"><thead><tr><th>القسم</th><th>موظفين</th><th>الدوام</th><th>الغياب</th><th>الإجازة</th></tr></thead><tbody>${g.map(([k, n, c]) => `<tr><td>${esc(k)}</td><td>${n}</td><td><b>${pct(c.P, expc(c))}</b></td><td class="${c.A ? "bad" : ""}">${pct(c.A, expc(c))}</td><td>${pct(c.V, expc(c))}</td></tr>`).join("")}</tbody></table></div>` : "" };
+const grpTable = l => { const g = grpRows(l); return g.length > 1 ? `<h3 class="ph">نسب الأقسام</h3><div class="tw"><table class="hrt"><thead><tr><th>القسم</th><th>موظفين</th><th>الدوام</th><th>غياب مبرر</th><th>غير مبرر</th><th>الإجازة</th></tr></thead><tbody>${g.map(([k, n, c]) => `<tr><td>${esc(k)}</td><td>${n}</td><td><b>${pct(c.P, expc(c))}</b></td><td>${pct(c.E, expc(c))}</td><td class="${c.U ? "bad" : ""}">${pct(c.U, expc(c))}</td><td>${pct(c.V, expc(c))}</td></tr>`).join("")}</tbody></table></div>` : "" };
 function hrMonthHtml() {
-  const [l, nd] = monRows(), T = addC(l.map(x => x.c));
-  return attTog() + moBar() + kpi([[pct(T.P, expc(T)), "نسبة الدوام"], [pct(T.A, expc(T)), "نسبة الغياب", T.A ? "bad" : ""], [pct(T.V, expc(T)), "نسبة الإجازات"], [pct(T.P - T.L, T.P), "حضروا عالوقت"]]) + grpTable(l) + `
-  <h3 class="ph">نسبة كل موظف</h3><div class="tw"><table class="hrt"><thead><tr><th>الموظف</th><th>الدوام</th><th>الغياب</th><th>حضر</th><th>غاب</th><th>إجازة</th><th>تأخر</th></tr></thead><tbody>${l.map(x => `<tr><td>${esc(x.name)}${x.on === false ? " (ترك)" : ""}</td><td><b>${pct(x.c.P, expc(x.c))}</b></td><td class="${x.c.A ? "bad" : ""}">${pct(x.c.A, expc(x.c))}</td><td>${x.c.p + x.c.l}</td><td>${x.c.a || "·"}</td><td>${x.c.v || "·"}</td><td>${x.c.l || "·"}</td></tr>`).join("")}</tbody></table></div>
+  const [l, nd] = monRows(), T = addC(l.map(x => x.c)), q = T.a - T.e - T.u;
+  return attTog() + moBar() + kpi([[pct(T.P, expc(T)), "نسبة الدوام"], [pct(T.A, expc(T)), "نسبة الغياب", T.A ? "bad" : ""], [pct(T.E, expc(T)), "غياب مبرر"], [pct(T.U, expc(T)), "غير مبرر", T.U ? "bad" : ""]]) + kpi([[pct(T.V, expc(T)), "نسبة الإجازات"], [pct(T.P - T.L, T.P), "حضروا عالوقت"]]) + grpTable(l) + `
+  <h3 class="ph">نسبة كل موظف</h3><div class="tw"><table class="hrt"><thead><tr><th>الموظف</th><th>الدوام</th><th>الغياب</th><th>مبرر</th><th>غير مبرر</th><th>إجازة</th><th>تأخر</th></tr></thead><tbody>${l.map(x => `<tr><td>${esc(x.name)}${x.on === false ? " (ترك)" : ""}</td><td><b>${pct(x.c.P, expc(x.c))}</b></td><td class="${x.c.A ? "bad" : ""}">${pct(x.c.A, expc(x.c))}</td><td>${x.c.e || "·"}</td><td class="${x.c.u ? "bad" : ""}">${x.c.u || "·"}</td><td>${x.c.v || "·"}</td><td>${x.c.l || "·"}</td></tr>`).join("")}</tbody></table></div>
   <button type="button" class="ghost" data-xl="1">⬇️ ملف إكسل</button>
-  <p class="okl">${nd} يوم مسجّل. النسبة من أيام الشغل بس، والأيام اللي ما انسجّل فيها دوام ما بتنحسب. المتأخر بينحسب حاضر.</p>`;
+  <p class="okl">${nd} يوم مسجّل. النسبة من أيام الشغل بس، والأيام اللي ما انسجّل فيها دوام ما بتنحسب. المتأخر بينحسب حاضر، والغياب المبرر بينحسب غياب بس إله نسبته لحاله.${q ? ` في ${q} غياب لسا ما تحدد إذا مبرر.` : ""}</p>`;
 }
 /* ---------- الموظفين ---------- */
 function hrStaffHtml() {
   const on = sortSt(staff.filter(x => x.on !== false)), off = sortSt(staff.filter(x => x.on === false)), free = activeUsers().filter(u => !staff.some(x => x.uid === u.id));
   const card = x => { const v = priv[x.id] || {}, p = tel(v.phone); return `<div class="hrow ${x.on === false ? "off" : ""}"><div class="hn"><b>${esc(x.name)}</b><small>${[esc(x.job), x.start ? "من " + dd(x.start) : "", v.end ? "عقده لـ " + dd(v.end) : "", x.uid ? "📱 عنده حساب" : "", x.on === false ? "ترك العمل" + (x.left ? " " + dd(x.left) : "") : ""].filter(Boolean).join(" · ")}</small>${v.note ? `<small>📝 ${esc(v.note)}</small>` : ""}</div><div class="acts">${p ? `<a class="call" href="tel:${esc(p)}">📞 اتصال</a>` : ""}<button type="button" data-ed="${esc(x.id)}">✏️ تعديل</button></div></div>` };
   // شاشة الباب بدها رقم سري لكل واحد
-  const noPin = on.filter(x => !pins[x.id]).length;
+  const door = gateOn(), noPin = door ? on.filter(x => !pins[x.id]).length : 0;
   return `<button type="button" class="btn wide" data-add="1">+ موظف جديد</button>
   ${free.length ? `<button type="button" class="ghost" data-imp="1">👤 ضيف اللي عندهم حساب بالتطبيق (${free.length})</button>` : ""}
   <details id="stpaste" ${on.length ? "" : "open"}><summary>📋 إضافة كتير موظفين مرة وحدة</summary><p>كل موظف بسطر: الاسم، الوظيفة، القسم، الموبايل، تاريخ البدء. فيك تنسخهم من إكسل وتلصقهم هون.</p><textarea id="stlist" rows="5" aria-label="قائمة الموظفين" placeholder="أحمد، عامل قص، القص، 0999000000، 2024-03-01"></textarea><button type="button" class="ghost" data-paste="1">أضف القائمة</button></details>
-  ${on.length ? `<button type="button" class="ghost" data-pins="1">🔢 ملف الأرقام السرية (إكسل)</button>` : ""}${noPin ? `<button type="button" class="ghost" data-mkpin="1">🔢 اعمل رقم سري لـ ${noPin} ما عندهم</button>` : ""}
+  ${on.length && door ? `<button type="button" class="ghost" data-pins="1">🔢 ملف الأرقام السرية (إكسل)</button>` : ""}${noPin ? `<button type="button" class="ghost" data-mkpin="1">🔢 اعمل رقم سري لـ ${noPin} ما عندهم</button>` : ""}
   ${byGrp(on, card) || `<div class="empty">ما في موظفين لسا.</div>`}
   ${off.length ? `<button type="button" class="ghost" data-left="1">${hrLeft ? "إخفاء" : "عرض"} اللي تركوا العمل (${off.length})</button>${hrLeft ? off.map(card).join("") : ""}` : ""}`;
 }
@@ -797,7 +822,7 @@ function hrLeaveHtml() {
 function hrMyHtml() {
   const d = lvDue(mySt), u = lvUsed(lvMine, mySt.id), l = [...myP].filter(p => p.done && p.t).sort((a, b) => b.t - a.t), wait = myP.find(p => !p.done), last = l.find(p => p.res !== "bad" && p.res !== "dup"), inn = last && last.res !== "out" && Date.now() - last.t < 648e5;
   const P = { in: "✅ دخول", back: "↩️ رجعة", out: "🚪 خروج", dup: "مكرر", bad: "ما انقبل" };
-  return (hrCfg().ph ? `<div class="pcard"><h3>${inn ? `🟢 إنت بالدوام من ${hm(last.t)}` : "🕗 تسجيل الدوام"}</h3>${wait ? `<p>⏳ وصل طلبك، بانتظار شاشة الباب تأكده…</p>` : `<label>اكتب الرقم الظاهر هلأ على شاشة الباب<input id="pcode" inputmode="numeric" maxlength="4" autocomplete="off" dir="ltr" placeholder="••••"></label><div class="msg-err" id="pcerr">${esc(pcErr)}</div><button type="button" class="btn wide" data-punch="1">${inn ? "🚪 تسجيل خروج" : "✅ تسجيل دخول"}</button>`}</div>` : "") +
+  return (hrCfg().ph && gateOn() ? `<div class="pcard"><h3>${inn ? `🟢 إنت بالدوام من ${hm(last.t)}` : "🕗 تسجيل الدوام"}</h3>${wait ? `<p>⏳ وصل طلبك، بانتظار شاشة الباب تأكده…</p>` : `<label>اكتب الرقم الظاهر هلأ على شاشة الباب<input id="pcode" inputmode="numeric" maxlength="4" autocomplete="off" dir="ltr" placeholder="••••"></label><div class="msg-err" id="pcerr">${esc(pcErr)}</div><button type="button" class="btn wide" data-punch="1">${inn ? "🚪 تسجيل خروج" : "✅ تسجيل دخول"}</button>`}</div>` : "") +
     (l.length ? `<details class="pl"><summary>تسجيلاتك هالشهر (${l.length})</summary>${l.slice(0, 70).map(p => `<div>${P[p.res] || ""} <bdi>${hm(p.t)}</bdi> · ${fmtD(p.t)}${p.late ? ` · <span class="bad">تأخير ${dur(p.late)}</span>` : ""}</div>`).join("")}</details>` : "") + `<h3 class="ph">🌴 إجازاتي</h3>` + kpi([[d, "حقك بالسنة"], [u, "أخدت"], [d - u, "الباقي", d - u < 0 ? "bad" : ""]]) + `<button type="button" class="btn wide" data-lv="1">🌴 اطلب إجازة</button>` + ([...lvMine].sort((a, b) => b.at - a.at).map(v => lvCard(v, v.status === "new" ? `<button type="button" data-wd="${esc(v.id)}">إلغاء الطلب</button>` : "")).join("") || `<div class="empty">ما في طلبات لسا. الطلب بيروح لمسؤول الموارد البشرية، وجوابه بيطلعلك هون.</div>`);
 }
 function lvDlg() {
@@ -849,7 +874,60 @@ $("tmform").onsubmit = e => {
 };
 /* ---------- الكبسات ---------- */
 // كل كبسة دوام بتنحفظ لحالها، وبتشتغل بدون نت
-function saveAtt(v) { setDoc(dc("attend", hrDay), { day: hrDay, mo: hrDay.slice(0, 7), ...v, by: me.name, uid: me.uid, at: Date.now() }, { merge: true }).catch(e => fail("ما انحفظ الدوام", e)) }
+function saveAtt(day, v, log) { const w = writeBatch(fs); w.set(dc("attend", day), { day, mo: day.slice(0, 7), ...v, by: me.name, uid: me.uid, at: Date.now() }, { merge: true }); if (log) logOp(w, "att_edit", log); w.commit().catch(e => fail("ما انحفظ الدوام", e)) }
+// كبسة على موظف واحد. تعديل يوم مضى بينكتب بالسجل
+function attTap(d, day) {
+  const id = d.st || d.ab || d.why, D = att[day], k = D?.m?.[id], w = D?.n?.[id]; if (d.why) return saveAtt(day, { n: { [id]: w === d.w ? deleteField() : d.w } });
+  const nk = d.st && (d.k === "a" ? isAbs(k) : k === d.k) ? "" : d.k, nm = q => !q ? "بدون تسجيل" : isAbs(q) ? "غايب " + (ABS[q] || "") : ATT[q][1]; if (nk === k) return;
+  saveAtt(day, { m: { [id]: nk || deleteField() }, ...(w && nk !== "e" ? { n: { [id]: deleteField() } } : {}) }, k && day < today() ? { title: `${stName(id)} ${day}`, to: `${nm(k)} صار ${nm(nk)}`.trim() } : null);
+}
+// الكل دفعة وحدة، بدون ما نغيّر اللي انسجّل
+const attAll = (l, day, k) => { const m = att[day]?.m || {}; saveAtt(day, { m: Object.fromEntries(l.filter(x => !m[x.id]).map(x => [x.id, k])) }) };
+/* ---------- تاب الحضور ---------- */
+// للمشرف اللي عنده "يسجّل الحضور" بس: قائمة أسماء، اليوم ومبارح. ما بيشوف الموارد البشرية، وما بيوصله منها غير الاسم والوظيفة والقسم
+const isSup = () => perm("att") && !perm("hr") && !isGate();
+let supBack = 0, supGrp = null, noteFor = "", dayNow = today();
+function drawAtt() {
+  const s = isSup(), on = $("att").classList.contains("on"), box = $("attbody"); $("atttab").hidden = !s;
+  if (!s) { if (!perm("hr")) ["staff", "att"].forEach(k => { hrSubs[k]?.off(); delete hrSubs[k]; delete hrOk[k] }); if (on) show("chats"); return }
+  const td = today(), y = addDays(td, -1), gk = "attg_" + FID + "_" + me.uid, un = l => l.filter(x => { const k = att[td]?.m?.[x.id]; return !k || k === "a" }).length;
+  hrSub("staff", FID, col("staff"), l => staff = l); hrSub("att", FID + td + "s", query(col("attend"), where("day", "in", [y, td])), l => att = Object.fromEntries(l.map(x => [x.id, x])));
+  const G = x => x.grp || "بدون قسم", ready = hrOk.staff && hrOk.att, day = supBack ? y : td, all = working(day), gs = [...new Set(all.map(G))]; if (supGrp === null) supGrp = ls.get(gk, ""); const g = gs.length > 1 && gs.includes(supGrp) ? supGrp : "", pick = l => l.filter(x => !g || G(x) === g);
+  // نقطة حمرا لحد ما يخلص تسجيل اليوم
+  $("attn").innerHTML = ready && !isOff(td) && un(pick(working(td))) ? `<span class="dot">!</span>` : ""; if (!on) return;
+  if (hrSubs.staff?.err || hrSubs.att?.err) { $("nform").hidden = true; box.innerHTML = `<div class="empty">ما قدرت أفتح قائمة الحضور. احكي مع المدير.</div><button type="button" class="btn wide" data-retry="1">🔄 جرّب مرة تانية</button>`; return }
+  $("nform").hidden = !ready || !staff.length; if (!ready) { box.innerHTML = `<div class="empty">⏳ جاري التحميل…</div>`; return }
+  if (!staff.length) { box.innerHTML = `<div class="empty">ما في أسماء لسا. الإدارة بتضيف الموظفين، وبيطلعوا هون لحالهم.</div>`; return }
+  const l = pick(all), D = att[day], m = D?.m || {}, n = l.filter(x => !m[x.id]).length, ab = l.filter(x => isAbs(m[x.id])).length, ask = l.filter(x => m[x.id] === "a"), here = l.filter(x => m[x.id] === "p" || m[x.id] === "l").length, lbl = d => `${WD[dOf(d).getDay()]} ${+d.slice(8)}/${+d.slice(5, 7)}`;
+  box.dataset.day = day; const nf = all.find(x => x.id === noteFor); if (!nf) noteFor = ""; $("nwho").hidden = !nf; $("nwho").textContent = nf ? `عن ${nf.name} ✕` : ""; $("ntxt").placeholder = nf ? "اكتب أو سجّل صوت…" : supBack ? "ملاحظة على يوم مبارح…" : "ملاحظة على اليوم…";
+  box.innerHTML = `<div class="sg2" role="group" aria-label="اليوم"><button type="button" data-back="0" aria-pressed="${!supBack}">اليوم، ${lbl(td)}</button><button type="button" data-back="1" aria-pressed="${!!supBack}">مبارح، ${lbl(y)}</button></div>
+  ${gs.length > 1 ? `<div class="gch" role="group" aria-label="القسم">${["", ...gs].map(k => `<button type="button" data-grp="${esc(k)}" aria-pressed="${g === k}">${esc(k || "الكل")}</button>`).join("")}</div>` : ""}
+  ${kpi([[l.length, "موظف"], [here, "حاضر"], [ab, "غايب", ab ? "bad" : ""], [n, "باقي"]])}
+  ${supBack ? `<p class="okl askl">⚠️ عم تسجّل على يوم مبارح.</p>` : ""}${isOff(day) ? `<p class="okl">يوم عطلة. سجّل بس إذا كان في شغل.</p>` : ""}${n ? `<button type="button" class="btn wide" data-all="p">✅ ${n === l.length ? "الكل حاضر" : `الباقي حاضرين (${n})`}</button>${n === l.length ? `<p class="okl">اكبسها أول شي، وبعدين غيّر بس اللي ما إجا.</p>` : ""}` : ask.length ? `<p class="okl askl">باقي تحدد إذا الغياب مبرر: ${ask.map(x => esc(x.name)).join("، ")}</p>` : l.length ? `<p class="okl">✅ خلص التسجيل</p>` : ""}${dayNotes(D, all)}` +
+    byGrp(l, x => `<div class="hrow"><div class="hn"><b>${esc(x.name)}</b>${m[x.id] === "v" ? `<small>🌴 إجازة موافق عليها</small>` : ""}<div class="nl">${x.job ? `<small>${esc(x.job)}</small>` : ""}<button type="button" class="ntb" data-nf="${esc(x.id)}" aria-label="ملاحظة على ${esc(x.name)}">📝 ملاحظة</button></div></div>${attBtns(x, D, ["p", "l", "a"])}${notesHtml(notesOf(D, x.id))}</div>`);
+}
+$("nwho").onclick = () => { noteFor = ""; drawAtt() };
+$("nform").onsubmit = async e => {
+  e.preventDefault(); const t = $("ntxt").value.trim().slice(0, 1000), day = $("attbody").dataset.day, s = noteFor; if (!day || (!t && !pend.n && rec?.w !== "n")) return;
+  const a = await prep($("nform"), "n", "ما انضافت الملاحظة"); if (a === null || (!t && !a)) return; $("ntxt").value = ""; noteFor = "";
+  const id = uid(), w = writeBatch(fs), by = { by: me.name, uid: me.uid, at: Date.now() }, n = { s, x: t, ...by };
+  if (a) { n.f = "note_" + id; n.v = a.secs; fileCache[n.f] = a.data; w.set(dc("attend", n.f), { day: n.f, mo: n.f.slice(0, 7), data: a.data, ...by }) }
+  w.set(dc("attend", day), { day, mo: day.slice(0, 7), nt: { [id]: n }, ...by }, { merge: true }); drawAtt(); toast("📝 انضافت الملاحظة", s ? "على " + stName(s) : "على " + (day === today() ? "اليوم" : "مبارح"));
+  w.commit().catch(er => { fail("ما انحفظت الملاحظة", er); if (!$("ntxt").value) $("ntxt").value = t });
+};
+$("attbody").onclick = e => {
+  const b = e.target.closest("button"), d = b?.dataset, day = $("attbody").dataset.day; if (!b) return;
+  if (d.retry) { ["staff", "att"].forEach(k => { hrSubs[k]?.off(); delete hrSubs[k] }); return drawAtt() }
+  if (d.back) { supBack = +d.back; drawAtt(); $("attsc").scrollTop = 0; return }
+  if ("grp" in d) { supGrp = d.grp; ls.set("attg_" + FID + "_" + me.uid, supGrp); return drawAtt() }
+  if (d.all) { const g = $("attbody").querySelector("[data-grp][aria-pressed=true]")?.dataset.grp; return attAll(working(day).filter(x => !g || (x.grp || "بدون قسم") === g), day, "p") }
+  if (d.a === "play") return playVoice(d.f); if (d.nx) return noteDel(b, day);
+  if (d.nf) { noteFor = d.nf; drawAtt(); return $("ntxt").focus() }
+  if (d.st || d.ab || d.why) attTap(d, day);
+};
+// التطبيق بيضل مفتوح من يوم ليوم: مع بداية يوم جديد منرجع عاليوم، حتى ما ينكتب الحضور على يوم غلط
+const dayTick = () => { if (!me || dayNow === today()) return; if (hrDay === dayNow) hrDay = today(); dayNow = today(); supBack = 0; drawHr() };
+setInterval(dayTick, 20000); document.addEventListener("visibilitychange", () => { if (!document.hidden) dayTick() });
 const PK = ["phone", "end", "note"], SK = ["name", "job", "grp", "start", "leave", "uid", "sh"];
 // رقم سري من 4 خانات، ما بيتكرر، وبدون الأرقام السهلة
 const newPin = used => { let p, i = 0; do p = String(1000 + crypto.getRandomValues(new Uint32Array(1))[0] % 9000); while ((used.has(p) || /^(\d)\1+$|1234|4321/.test(p)) && i++ < 500); used.add(p); return p };
@@ -874,8 +952,9 @@ $("hrbody").onclick = async e => {
     try { await setDoc(dc("punch", uid()), { sid: mySt.id, uid: me.uid, name: mySt.name, code: c, at: serverTimestamp(), mo: today().slice(0, 7), done: false }); hrForce = true; drawHr() }
     catch (er) { err(/permission/i.test(er.code || er.message) ? "الرقم غلط أو تغيّر. شوف الرقم الجديد على الشاشة." : "ما انبعت: " + (er.message || er)) } return;
   }
-  if (d.st) return saveAtt({ m: { [d.st]: att[hrDay]?.m?.[d.st] === d.k ? deleteField() : d.k } });
-  if (d.all) { const m = att[hrDay]?.m || {}; if (d.all === "a" && !twoTap(b, "متأكد؟ كلهم غايبين")) return; return saveAtt({ m: Object.fromEntries(working(hrDay).filter(x => !m[x.id]).map(x => [x.id, d.all])) }) }
+  if (d.a === "play") return playVoice(d.f); if (d.nx) return noteDel(b, hrDay);
+  if (d.st || d.ab || d.why) return attTap(d, hrDay);
+  if (d.all) { if (d.all === "a" && !twoTap(b, "متأكد؟ كلهم غايبين")) return; return attAll(working(hrDay), hrDay, d.all) }
   if (d.left) { hrLeft = !hrLeft; return drawHr() }
   if (d.add) return staffDlg(null);
   if (d.ed) return staffDlg(staff.find(x => x.id === d.ed));
@@ -898,7 +977,7 @@ $("hrbody").onclick = async e => {
 function staffDlg(x) {
   stId = x?.id || ""; $("stform").reset(); $("sth").textContent = x ? "✏️ " + x.name : "👥 موظف جديد"; $("sterr").textContent = ""; const v = { ...x, ...(x ? pickF(priv[x.id] || {}, PK) : {}) };
   for (const k of [...SK, ...PK]) if (k !== "uid" && k !== "sh") $("st_" + k).value = v[k] ?? "";
-  $("st_sh").innerHTML = `<option value="">متغيّر (حسب وقت دخوله)</option>` + hrCfg().sh.map(s => `<option value="${esc(s.id)}">${esc(s.name)} ${s.from}-${s.to}</option>`).join(""); $("st_sh").value = hrCfg().sh.some(s => s.id === v.sh) ? v.sh : ""; $("st_pin").value = x ? pins[x.id] || "" : newPin(new Set(Object.values(pins)));
+  $("st_sh").innerHTML = `<option value="">متغيّر (حسب وقت دخوله)</option>` + hrCfg().sh.map(s => `<option value="${esc(s.id)}">${esc(s.name)} ${s.from}-${s.to}</option>`).join(""); $("st_sh").value = hrCfg().sh.some(s => s.id === v.sh) ? v.sh : ""; $("st_pinl").hidden = !gateOn(); $("st_pin").value = x ? pins[x.id] || "" : newPin(new Set(Object.values(pins)));
   $("stgrps").innerHTML = [...new Set(staff.map(s => s.grp).filter(Boolean))].map(g => `<option value="${esc(g)}"></option>`).join("");
   const used = new Set(staff.filter(s => s.id !== stId).map(s => s.uid)), us = activeUsers().filter(u => !used.has(u.id)); if (x?.uid && !us.some(u => u.id === x.uid)) us.push({ id: x.uid, name: (nameOf(x.uid) || x.name) + " (موقوف)" });
   $("st_uid").innerHTML = `<option value="">بدون حساب</option>` + us.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join(""); $("st_uid").value = x?.uid || "";
@@ -916,7 +995,7 @@ $("stform").onsubmit = e => {
   e.preventDefault(); const p = {}, x = staff.find(s => s.id === stId); for (const k of [...SK, ...PK]) p[k] = $("st_" + k).value.trim(); if (p.leave !== "") p.leave = Math.max(0, Math.min(365, +p.leave || 0));
   if (!p.name) return $("sterr").textContent = "اكتب اسم الموظف.";
   if (staff.some(s => s.id !== stId && s.on !== false && s.name.trim() === p.name)) return $("sterr").textContent = "في موظف بنفس الاسم. ضيف اسم الأب أو الكنية حتى تفرّق بينهم.";
-  const pin = digits($("st_pin").value).trim(); if (!/^\d{4}$/.test(pin)) return $("sterr").textContent = "الرقم السري لازم يكون 4 أرقام."; if (Object.entries(pins).some(([k, v]) => k !== stId && v === pin)) return $("sterr").textContent = "هالرقم السري مستعمل لموظف تاني.";
+  const pin = digits($("st_pin").value).trim(); if (gateOn() && !/^\d{4}$/.test(pin)) return $("sterr").textContent = "الرقم السري لازم يكون 4 أرقام."; if (pin && Object.entries(pins).some(([k, v]) => k !== stId && v === pin)) return $("sterr").textContent = "هالرقم السري مستعمل لموظف تاني.";
   const L = { sh: "وقت الدوام", name: "الاسم", job: "الوظيفة", grp: "القسم", start: "تاريخ البدء", leave: "أيام الإجازة", uid: "الحساب", phone: "الموبايل", end: "نهاية العقد", note: "الملاحظة" }, old = x ? { ...x, ...(priv[x.id] || {}) } : {};
   const ch = Object.keys(L).filter(k => String(old[k] ?? "") !== String(p[k])).map(k => L[k]); if (x && (pins[x.id] || "") !== pin) ch.push("الرقم السري"); if (x && !ch.length) return $("stdlg").classList.remove("on"); staffSave(p, x ? ch.join("، ") : "", pin);
 };
@@ -944,15 +1023,15 @@ async function giveFile(blob, name) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 function hrExport() {
-  const mo = hrDay.slice(0, 7), [l] = monRows(), N = (a, b) => b ? Math.round(1000 * a / b) / 10 : "", row = (n, g, j, c) => [n, g, j, N(c.P, expc(c)), N(c.A, expc(c)), N(c.V, expc(c)), c.p + c.l, c.l, c.a, c.v, Math.round(c.w / 36e4) / 10, Math.round(c.lm / 6e4)];
-  return giveFile(xlsx("دوام " + mo, [["الموظف", "القسم", "الوظيفة", "نسبة الدوام %", "نسبة الغياب %", "نسبة الإجازات %", "أيام الحضور", "منها تأخير", "غياب", "إجازة", "ساعات الشغل", "دقايق تأخير وخروج بكير"], ...l.map(x => row(x.name, x.grp || "", x.job || "", x.c)), row("المجموع", "", "", addC(l.map(x => x.c)))]), `دوام-${mo}.xlsx`);
+  const mo = hrDay.slice(0, 7), [l] = monRows(), N = (a, b) => b ? Math.round(1000 * a / b) / 10 : "", row = (n, g, j, c) => [n, g, j, N(c.P, expc(c)), N(c.A, expc(c)), N(c.E, expc(c)), N(c.U, expc(c)), N(c.V, expc(c)), c.p + c.l, c.l, c.a, c.e, c.u, c.v, Math.round(c.w / 36e4) / 10, Math.round(c.lm / 6e4)];
+  return giveFile(xlsx("دوام " + mo, [["الموظف", "القسم", "الوظيفة", "نسبة الدوام %", "نسبة الغياب %", "غياب مبرر %", "غياب غير مبرر %", "نسبة الإجازات %", "أيام الحضور", "منها تأخير", "أيام الغياب", "منها مبرر", "منها غير مبرر", "إجازة", "ساعات الشغل", "دقايق تأخير وخروج بكير"], ...l.map(x => row(x.name, x.grp || "", x.job || "", x.c)), row("المجموع", "", "", addC(l.map(x => x.c)))]), `دوام-${mo}.xlsx`);
 }
 /* ---------- ربط الموارد بالإدارة ---------- */
 let hrd = false, shd = [];
 const HN = ["l1", "l2", "l3", "gr"];
 function drawASh() { $("hrsh").innerHTML = shd.map((s, i) => `<div class="arow" data-i="${i}"><input class="nm" data-f="name" value="${esc(s.name)}" aria-label="اسم الدوام" maxlength="30"><label class="tm">من <input type="time" data-f="from" value="${esc(s.from)}"></label><label class="tm">لـ <input type="time" data-f="to" value="${esc(s.to)}"></label><button type="button" class="ic" data-x="del" aria-label="حذف">🗑</button></div>`).join("") }
 function drawAHr() {
-  if (!me || lvl() < 3) return; const c = hrCfg(), who = k => Object.values(users).filter(u => u.active && u.role < 3 && permOf(u, k)).map(u => u.name).join("، ") || (k === "gate" ? "لسا ما في حساب لشاشة الباب" : "المدراء بس");
+  if (!me || lvl() < 3) return; $("hr_phl").hidden = !gateOn(); const c = hrCfg(), who = k => Object.values(users).filter(u => u.active && u.role < 3 && permOf(u, k)).map(u => u.name).join("، ") || (k === "gate" ? "ما في، وهي اختيارية" : "المدراء بس");
   if (!hrd) { $("hroff").innerHTML = WD.map((d, i) => `<label class="pk"><input type="checkbox" value="${i}" ${c.off.includes(i) ? "checked" : ""}> ${d}</label>`).join(""); HN.forEach(k => $("hr_" + k).value = c[k]); $("hr_hol").value = c.hol.join("\n"); $("hr_ph").checked = c.ph; shd = clone(c.sh); drawASh() }
   $("hrwho").innerHTML = HRP.map(([k, l]) => `<li><b>${l}:</b> ${esc(who(k))}</li>`).join("");
 }
@@ -1038,7 +1117,7 @@ function drawSearch() {
 /* ================= التنقل ================= */
 function show(v) {
   if (v !== "chats") backTo = "";
-  if (v === "tasks") subAllDone(); if (v === "admin") subLog(); if (v === "hr") setTimeout(drawHr);
+  if (v === "tasks") subAllDone(); if (v === "admin") subLog(); if (v === "hr") setTimeout(drawHr); if (v === "att") { supBack = 0; setTimeout(drawAtt) }
   document.querySelectorAll("nav.tabs button").forEach(x => x.setAttribute("aria-selected", x.dataset.v === v));
   document.querySelectorAll(".view").forEach(x => x.classList.toggle("on", x.id === v));
   if (v === "chats") drawMsgs(); if (v === "search") { drawSearch(); $("q").focus() } if (v === "admin" && !dirty) drawAdmin();
@@ -1110,8 +1189,8 @@ async function compress(file) {
   throw new Error("الصورة كبيرة كتير");
 }
 // نفس شريط الإرفاق بالمحادثة ("") والردود ("t") و"خلصت" ("r"): صورة أو صوت
-const pend = { "": null, t: null, r: null };
-const AFTER = { "": "واضغط محادثة أو مهمة", t: "واضغط رد", r: "" };
+const pend = { "": null, t: null, r: null, n: null };
+const AFTER = { "": "واضغط محادثة أو مهمة", t: "واضغط رد", r: "", n: "واضغط إضافة" };
 function clearFile(w = "") { if (rec?.w === w) recEnd(false); pend[w] = null; $(w + "file").value = ""; $(w + "fileprev").style.display = "none"; $(w + "fileprev").innerHTML = "" }
 function drawPrev(w) {
   const p = pend[w], box = $(w + "fileprev"); if (!p) return clearFile(w);
@@ -1137,7 +1216,7 @@ async function recStart(w) {
   if (!VMIME || !navigator.mediaDevices?.getUserMedia) return toast("هالجهاز ما بيدعم التسجيل", "حدّث المتصفح وجرّب مرة تانية");
   if (play.id) playStop(); clearFile(w);
   let st; const me0 = rec = { w, wait: true };
-  try { st = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch { rec = null; return toast("ما في إذن للمايك", "اسمح للبوابة تستعمل المايك من إعدادات المتصفح") }
+  try { st = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch { rec = null; return toast("ما في إذن للمايك", "اسمح للتطبيق يستعمل المايك من إعدادات المتصفح") }
   if (rec !== me0) return st.getTracks().forEach(t => t.stop());
   const mr = new MediaRecorder(st, { mimeType: VMIME, audioBitsPerSecond: 24000 }), parts = []; let size = 0;
   rec = { w, mr, t0: Date.now(), keep: true };

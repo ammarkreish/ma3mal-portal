@@ -61,6 +61,9 @@
  <div id="hrseg" role="group" aria-label="أقسام الموارد البشرية"></div>
  <div id="hrbody"></div>
 </section>
+<section class="view" id="att" aria-label="الحضور"><div id="attsc"><div id="attbody"></div></div>
+ <div id="nfileprev" class="fprev"></div>
+ <form class="send" id="nform" hidden><button type="button" id="nwho" hidden></button><button type="button" id="nclip" hidden></button><button type="button" class="clip" id="nmic" title="ملاحظة صوتية" aria-label="تسجيل ملاحظة صوتية">🎤</button><input type="file" id="nfile" hidden><input type="text" id="ntxt" maxlength="1000" autocomplete="off" aria-label="ملاحظة"><button class="btn">إضافة</button></form></section>
 <section class="view" id="search" aria-label="البحث">
  <div class="tbar"><h2>بحث</h2><input id="q" type="search" placeholder="ابحث برسالة أو مهمة أو اسم…" aria-label="بحث"></div>
  <div id="results"></div>
@@ -85,12 +88,12 @@
  <div class="apanel" id="ahr" data-nav="👥 الموارد البشرية"><h3>👥 الموارد البشرية</h3><p>مين إله صلاحية هلأ (بتتغيّر من مربعات كل شخص فوق، تحت "الأشخاص"):</p><ul id="hrwho"></ul>
   <h4>أوقات الدوام</h4><div id="hrsh"></div><button class="ghost" id="hraddsh" type="button">+ وقت دوام</button>
   <div class="arow"><label class="tm">بينحسب متأخر بعد <input id="hr_gr" type="number" min="0" max="240" inputmode="numeric"> دقيقة</label></div>
-  <label class="pk"><input type="checkbox" id="hr_ph"> العامل بيقدر يسجّل من تلفونه بالرقم الظاهر على شاشة الباب</label>
+  <label class="pk" id="hr_phl"><input type="checkbox" id="hr_ph"> العامل بيقدر يسجّل من تلفونه بالرقم الظاهر على شاشة الباب</label>
   <h4>يوم العطلة الأسبوعية</h4><div class="pks" id="hroff"></div>
   <h4>العطل الرسمية</h4><p>كل عطلة بسطر، بتبلّش بالتاريخ. مثال: 2027-01-01 رأس السنة</p><textarea id="hr_hol" rows="3" aria-label="العطل الرسمية"></textarea>
   <h4>أيام الإجازة السنوية حسب سنين الخدمة</h4>
   <div class="arow"><label class="tm">أول 5 سنين <input id="hr_l1" type="number" min="0" max="365" inputmode="numeric"></label><label class="tm">من 5 لـ 10 <input id="hr_l2" type="number" min="0" max="365" inputmode="numeric"></label><label class="tm">فوق 10 <input id="hr_l3" type="number" min="0" max="365" inputmode="numeric"></label></div>
-  <details class="hlp"><summary>كيف شغّل شاشة الباب؟</summary><p>1. من "شخص جديد" اعمل حساب باسم "شاشة الباب"، عامل، وفعّله بس صلاحية "شاشة باب الدوام". 2. افتح التطبيق بهالحساب على تلفون أو تابلت قديم عند الباب، واتركه مفتوح عالشاحن. 3. كل موظف إله رقم سري من 4 أرقام، بتلاقيه بملفه بالموارد البشرية. للخروج من الشاشة: اكبس على الساعة 5 مرات.</p></details>
+  <details class="hlp"><summary>شاشة عالباب، حتى يسجّل كل عامل لحاله (اختياري)</summary><p>طالما المشرف عم يسجّل الحضور ما بتلزمك. إذا بدك تشغّلها: 1. من "شخص جديد" اعمل حساب باسم "شاشة الباب"، عامل، وفعّله بس صلاحية "شاشة باب الدوام". 2. افتح التطبيق بهالحساب على تلفون أو تابلت قديم عند الباب، واتركه مفتوح عالشاحن. 3. كل موظف إله رقم سري من 4 أرقام، بتلاقيه بملفه بالموارد البشرية. للخروج من الشاشة: اكبس على الساعة 5 مرات.</p></details>
   <button class="btn" id="hrsave" type="button">💾 حفظ إعدادات الموارد</button> <span id="hrdirty" style="color:var(--red);font-size:14px"></span></div>
  <div class="apanel" data-nav="📜 السجل"><h3>📜 سجل العمليات</h3><p>كل حذف، وكل تغيير حالة، وكل تعديل على الأشخاص، بينحفظ هون باسم اللي عمله ووقته. المهام المحذوفة بتقدر ترجّعها.</p>
   <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="edit_task">✏️ تعديل مهام</option><option value="review">✋ بلّغ إنه خلّص</option><option value="hr">👥 الموارد البشرية</option><option value="member_edit">⚙️ تعديل صلاحيات</option></select>
@@ -98,6 +101,7 @@
 </section>
 </main>
 <nav class="tabs" role="tablist" style="padding-bottom:env(safe-area-inset-bottom)">
+ <button role="tab" aria-selected="false" data-v="att" id="atttab" hidden>🗓 الحضور <span id="attn"></span></button>
  <button role="tab" aria-selected="true" data-v="chats">المحادثات <span id="unr"></span></button>
  <button role="tab" aria-selected="false" data-v="tasks">المهام <span id="mine"></span></button>
  <button role="tab" aria-selected="false" data-v="hr" id="hrtab" hidden>👥 <span class="lg" id="hrlg">الموارد البشرية</span><span class="sm" id="hrsm">الموظفين</span> <span id="hrn"></span></button>
@@ -138,7 +142,7 @@
  <div class="row"><label>الوظيفة<input id="st_job" maxlength="60" autocomplete="off" placeholder="مثلاً: عامل قص"></label><label>القسم<input id="st_grp" maxlength="40" autocomplete="off" list="stgrps" placeholder="مثلاً: القص"></label></div><datalist id="stgrps"></datalist>
  <div class="row"><label>تاريخ البدء<input id="st_start" type="date"></label><label>نهاية العقد (إذا في)<input id="st_end" type="date"></label></div>
  <div class="row"><label>الموبايل<input id="st_phone" type="tel" maxlength="25" dir="ltr" autocomplete="off"></label><label>أيام إجازته بالسنة<input id="st_leave" type="number" min="0" max="365" inputmode="numeric" placeholder="لحالها حسب خدمته"></label></div>
- <div class="row"><label>وقت دوامه<select id="st_sh"></select></label><label>رقمه السري لشاشة الباب<input id="st_pin" inputmode="numeric" maxlength="4" dir="ltr" autocomplete="off"></label></div>
+ <div class="row"><label>وقت دوامه<select id="st_sh"></select></label><label id="st_pinl">رقمه السري لشاشة الباب<input id="st_pin" inputmode="numeric" maxlength="4" dir="ltr" autocomplete="off"></label></div>
  <label>حسابه بالتطبيق (إذا عنده)<select id="st_uid"></select></label>
  <label>ملاحظة (ما بيشوفها غير اللي بيدير الموظفين)<input id="st_note" maxlength="500" autocomplete="off"></label>
  <div class="msg-err" id="sterr"></div>
