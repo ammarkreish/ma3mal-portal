@@ -14,12 +14,13 @@
 <link rel="icon" href="icons/favicon.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header style="padding-top:max(10px,env(safe-area-inset-top))"><h1><span id="appname">المعمل</span> <b>·</b> تنظيم العمل</h1><select id="fac" aria-label="المعمل" hidden></select><button id="me" type="button">…</button></header>
 <div id="mode">جاري التحميل…</div>
+<div id="off" hidden>📴 ما في نت. اللي بتكتبه بينحفظ وبينبعت لحاله لما يرجع.</div>
 <main>
 <section class="view on" id="chats" aria-label="المحادثات">
  <div id="chlist"></div>
@@ -28,7 +29,7 @@
   <div id="pins"></div>
   <div id="msgs"></div>
   <div id="hint">💬 محادثة = رسالة عادية. 📌 مهمة = بتضل على لوحة المهام لحد ما تخلص. اكتب @ لتنادي حدا.</div>
-  <div id="fileprev"></div>
+  <div id="fileprev" class="fprev"></div>
   <form class="send" id="sendf"><div id="sug"></div>
    <button type="button" class="clip" id="clip" title="صورة" aria-label="إرفاق صورة">📎</button>
    <input type="file" id="file" accept="image/*" hidden>
@@ -37,10 +38,11 @@
   </form>
  </div>
  <aside id="thread" aria-label="الردود">
-  <div class="rhead"><h2>الردود</h2><button class="small" id="tclose" type="button">✕ إغلاق</button></div>
+  <div class="rhead"><h2 id="thead">الردود</h2><button class="small" id="tclose" type="button">✕ إغلاق</button></div>
   <div id="tparent"></div>
   <div id="tmsgs"></div>
-  <form class="send" id="tsend"><input type="text" id="ttxt" placeholder="اكتب رد…" autocomplete="off" aria-label="رد" maxlength="4000"><button class="btn">رد</button></form>
+  <div id="tfileprev" class="fprev"></div>
+  <form class="send" id="tsend"><button type="button" class="clip" id="tclip" title="صورة" aria-label="إرفاق صورة بالرد">📎</button><input type="file" id="tfile" accept="image/*" hidden><input type="text" id="ttxt" placeholder="اكتب رد…" autocomplete="off" aria-label="رد" maxlength="4000"><button class="btn">رد</button></form>
  </aside>
 </section>
 <section class="view" id="tasks" aria-label="المهام">
@@ -50,6 +52,7 @@
   <select id="fwho" aria-label="المسؤول"></select>
   <button class="btn" id="addt" type="button">+ مهمة جديدة</button>
  </div>
+ <div id="tchips" role="group" aria-label="أي مهام"></div>
  <details class="apanel" id="sched" hidden><summary>🗓 مهام مجدولة (<span id="schedn">0</span>): بتطلع لحالها بـ "مطلوب" بيومها</summary><div id="schedl"></div></details>
  <div class="cols" id="cols"></div>
 </section>
@@ -60,9 +63,6 @@
 <section class="view" id="admin" aria-label="الإدارة">
  <div class="tbar"><h2>⚙️ الإدارة</h2><span id="adirty" style="color:var(--red);font-size:14px"></span><button class="btn" id="asave" type="button">💾 حفظ الأقسام</button></div>
  <div id="anote"></div>
- <div class="apanel"><h3>📜 سجل العمليات</h3><p>كل حذف، وكل تغيير حالة، وكل تعديل على الأشخاص، بينحفظ هون باسم اللي عمله ووقته. المهام المحذوفة بتقدر ترجّعها.</p>
-  <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="member_edit">⚙️ تعديل صلاحيات</option></select>
-  <div id="alog"></div></div>
  <div class="apanel"><h3>الأقسام</h3><p>غيّر الاسم، الترتيب، مين بيشوف القسم، وكلمات حالات المهام فيه. حذف قسم بيخفي رسائله بس ما بيمسحها.</p><div id="achs"></div><button class="ghost" id="addch" type="button" style="margin-top:10px">+ قسم جديد</button></div>
  <div class="apanel"><h3>الأشخاص</h3><p>المدير بيشوف كل شي وبيدخل هالشاشة. المشرف بيشوف أقسام المشرفين. العامل بيشوف الأقسام العامة بس. ولكل شخص بتختار صلاحياته بالتفصيل. تغييرات الأشخاص بتنحفظ فوراً.</p><div id="appl"></div>
   <form id="addp">
@@ -76,6 +76,9 @@
   <div class="msg-err" id="perr"></div>
   <div id="pok"></div>
  </div>
+ <div class="apanel"><h3>📜 سجل العمليات</h3><p>كل حذف، وكل تغيير حالة، وكل تعديل على الأشخاص، بينحفظ هون باسم اللي عمله ووقته. المهام المحذوفة بتقدر ترجّعها.</p>
+  <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="edit_task">✏️ تعديل مهام</option><option value="review">✋ بلّغ إنه خلّص</option><option value="member_edit">⚙️ تعديل صلاحيات</option></select>
+  <div id="alog"></div></div>
 </section>
 </main>
 <nav class="tabs" role="tablist" style="padding-bottom:env(safe-area-inset-bottom)">
@@ -86,8 +89,8 @@
 </nav>
 
 <div class="dlg" id="tdlg"><form id="tform">
- <h3>مهمة جديدة</h3>
- <label>شو المطلوب؟<input id="ttitle" required maxlength="300" placeholder="مثلاً: تغيير سكين ماكينة القص"></label>
+ <h3 id="tdh">مهمة جديدة</h3>
+ <label>شو المطلوب؟<input id="ttitle" required maxlength="4000" placeholder="مثلاً: تغيير سكين ماكينة القص"></label>
  <div class="row">
   <label>القسم<select id="tdept"></select></label>
   <label>الأولوية<select id="tprio"><option value="1">عادية</option><option value="2">مهمة</option><option value="3">عاجلة</option></select></label>
@@ -96,9 +99,25 @@
   <label>المسؤول<select id="twho"></select></label>
   <label>آخر موعد<input id="tdue" type="date"></label>
  </div>
- <label>🗓 تذكير: تظهر بتاريخ (اختياري، فاضي = هلأ)<input id="tshow" type="date"></label>
+ <label id="tshowl">🗓 تذكير: تظهر بتاريخ (اختياري، فاضي = هلأ)<input id="tshow" type="date"></label>
  <div class="quick" id="tquick"><button type="button" class="small" data-d="7">بعد أسبوع</button><button type="button" class="small" data-d="10">بعد 10 أيام</button><button type="button" class="small" data-d="30">بعد شهر</button></div>
- <div class="end"><button class="btn">حفظ المهمة</button><button class="ghost" type="button" id="tcancel">إلغاء</button></div>
+ <div class="msg-err" id="tderr"></div>
+ <div class="end"><button class="btn" id="tsave">حفظ المهمة</button><button class="ghost" type="button" id="tcancel">إلغاء</button></div>
+</form></div>
+
+<div class="dlg" id="rdlg"><form id="rform">
+ <h3 id="rh">✋ خلصت؟</h3>
+ <p id="rt" style="margin:0;color:var(--mute);overflow-wrap:anywhere"></p>
+ <label><span id="rnl">ملاحظة (اختياري)</span><input id="rnote" maxlength="1000" autocomplete="off"></label>
+ <button class="ghost" type="button" id="rclip">📷 أضف صورة للشغل (اختياري)</button><input type="file" id="rfile" accept="image/*" hidden>
+ <div id="rprev"></div>
+ <div class="end"><button class="btn" id="rsave">ابعت للتأكيد</button><button class="ghost" type="button" id="rcancel">إلغاء</button></div>
+</form></div>
+
+<div class="dlg" id="ddlg"><form onsubmit="return false">
+ <h3>☀️ اليوم عندك</h3>
+ <div id="daylist"></div>
+ <div class="end"><button class="btn" type="button" id="dmine">شوف مهامي</button><button class="ghost" type="button" id="dclose">تمام</button></div>
 </form></div>
 
 <div class="dlg" id="pdlg"><form id="pform">
@@ -118,6 +137,8 @@
  <div class="msg-err" id="ferr"></div>
  <div class="end"><button class="btn">إنشاء</button><button class="ghost" type="button" id="fcancel">إلغاء</button></div>
 </form></div>
+
+<div id="toasts" aria-live="polite"></div>
 
 <div id="lb" hidden role="dialog" aria-label="الصورة"><img id="lbimg" alt="صورة"><div class="lbbar"><a id="lbdl" class="btn" download="صورة.jpg">⬇ حفظ</a><button class="ghost" type="button">✕ إغلاق</button></div></div>
 

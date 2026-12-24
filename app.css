@@ -60,7 +60,7 @@ form.send input[type=text]{flex:1;border:1px solid var(--line);background:var(--
 .btn{border:0;background:var(--red);color:#fff;border-radius:999px;padding:10px 14px;font-weight:700;min-height:44px;white-space:nowrap}
 .ghost{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:8px 12px;min-height:44px;white-space:nowrap}
 .clip{border:0;background:none;font-size:22px;min-width:40px;min-height:44px;padding:0}
-#fileprev{font-size:13px;padding:4px 12px;background:var(--panel);display:none;align-items:center;gap:8px;flex:none}#fileprev img{width:48px;height:48px;object-fit:cover;border-radius:6px;flex:none}#fileprev span{flex:1}
+.fprev{font-size:13px;padding:4px 12px;background:var(--panel);display:none;align-items:center;gap:8px;flex:none}.fprev img{width:48px;height:48px;object-fit:cover;border-radius:6px;flex:none}.fprev span{flex:1}
 #sug{position:absolute;bottom:100%;inset-inline:8px;background:var(--panel);border:1px solid var(--line);border-radius:10px;display:none;max-height:200px;overflow:auto;z-index:3}
 #sug button{display:block;width:100%;text-align:start;border:0;background:none;padding:10px 14px;min-height:44px}
 #sug button:hover,#sug button:focus{background:var(--bg)}
@@ -182,3 +182,25 @@ form.send{flex:none}
 #sched{margin:0 16px 12px}#sched summary{cursor:pointer;font-weight:700;min-height:32px}#schedl{display:grid;gap:8px;margin-top:8px}#schedl .card{margin:0;background:var(--bg)}
 .quick{display:flex;flex-wrap:wrap;gap:6px}
 @media(max-width:600px){#sched{margin:0 12px 10px}}
+
+/* ===== تحديث 4 ===== */
+#off{background:#f0a020;color:#000;font-size:13px;font-weight:600;padding:6px 16px;flex:none}
+.pend{opacity:0;animation:pendin 0s 1.5s forwards}@keyframes pendin{to{opacity:.8}}
+#tchips{display:flex;gap:6px;padding:0 16px 10px;overflow-x:auto}
+#tchips button{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:6px 14px;min-height:40px;font-size:14px;font-weight:600;white-space:nowrap;flex:none}
+#tchips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#tchips i{font-style:normal;opacity:.7}
+.card .acts button.go{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:700}
+.card.rv{border-inline-start-color:#7b4fd0}.card .rvt{color:light-dark(#6a3cc4,#b79cf0);font-weight:700}
+.badge.rev,.dot.rev{background:#7b4fd0;color:#fff}.dot.rev{margin-inline-start:4px}
+#tparent .card{margin:0;padding:0;border:0;background:none}#tparent{max-height:45%;overflow:auto;flex:none}
+#tparent img{display:block;max-width:100%;max-height:160px;border-radius:8px;margin-top:6px}
+.m.tk{border:1px dashed var(--line);max-width:92%}
+#toasts{position:fixed;top:max(5px,env(safe-area-inset-top));inset-inline:8px;z-index:30;display:grid;gap:5px;justify-items:center;pointer-events:none}
+.toast{pointer-events:auto;position:relative;display:block;width:100%;max-width:460px;text-align:start;border:0;border-inline-start:4px solid var(--red);border-radius:12px;background:#23292f;color:#fff;padding:5px 12px;padding-inline-end:44px;min-height:46px;box-shadow:0 6px 24px #0008;font-size:14px;line-height:1.35}
+.toast b,.toast span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.toast span{font-size:13px;opacity:.85}
+.toast i{position:absolute;inset-inline-end:0;top:0;bottom:0;width:42px;display:grid;place-items:center;font-style:normal;opacity:.8}
+#daylist{display:grid;gap:8px;max-height:55vh;overflow:auto}#daylist h4{margin:6px 0 0;font-size:15px}#daylist .res{background:var(--bg)}
+#rprev{font-size:14px;display:flex;align-items:center;gap:8px}#rprev img{width:56px;height:56px;object-fit:cover;border-radius:8px}
+#deeper{justify-self:center}
+@media(max-width:600px){#tchips{padding:0 12px 8px}}

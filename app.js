@@ -63,11 +63,13 @@ const col = c => collection(fs, "factories", FID, c);
 let me = null;          // عضوية الشخص بالمعمل الحالي: {uid,name,role,username,active,perms}
 let cfg = clone(DEF), CH = [], users = {};
 let msgsBy = {}, tasksBy = {}, msgs = [], tasks = [];
-let ch = "", openT = null, pending = null, seen = {}, actx = null, firstLoad = {};
+let ch = "", openT = null, seen = {}, actx = null, firstLoad = {};
 let draft = null, dirty = false, confirmLeave = false;
 let unsubs = [], chanSubs = {}, settingUp = false, chLimit = {};
-const PAGE = 60; // عدد الرسائل اللي بتنحمّل لكل قسم (لتوفير القراءات من قاعدة البيانات)
+// توفير القراءات: القسم المفتوح بيحمّل آخر 40 رسالة، وباقي الأقسام آخر 20 بس. الأقدم بينطلب بزر.
+const PAGE = 40, PAGE_BG = 20, DONE_PAGE = 20;
 const fileCache = {};
+let openReady = {}, extra = {}, extraSubs = {}, thrMsgs = [], thrSub = null, backTo = "", editId = "", revTask = null, logOn = false, started = false, cfgReady = false;
 
 const words = d => { const w = cfg.channels.find(x => x.id === d)?.words; return Array.isArray(w) && w.length === 3 && w.every(x => x && x.trim()) ? w : W0 };
 const fl = d => { const w = words(d); return { todo: "📌 " + w[0], doing: "⏳ " + w[1], done: "✅ " + w[2], go: "⏳ بلّشت", fin: "✅ " + w[2] } };
@@ -86,6 +88,12 @@ const canSeeCh = c => lvl() >= 3 || ((c.vis || 1) <= lvl() && (!Array.isArray(c.
 const aclMap = chs => { const a = {}; chs.forEach(c => { if (Array.isArray(c.members)) a[c.id] = c.members }); return a };
 const activeUsers = () => Object.values(users).filter(u => u.active).sort((a, b) => a.name.localeCompare(b.name, "ar"));
 const nameOf = id => users[id]?.name || "";
+// هل هالشخص بيشوف هالقسم؟ (حتى ما نعطي مهمة لحدا ما بيقدر يشوفها)
+const userSees = (u, d) => { const c = cfg.channels.find(x => x.id === d); return u.role >= 3 || (!!c && (c.vis || 1) <= u.role && (!Array.isArray(c.members) || c.members.includes(u.id))) };
+// نقاش المهمة: إذا طلعت من رسالة فالردود على الرسالة، وإلا الردود على المهمة نفسها (t_ + رقمها)
+const keyOf = t => t.msg || "t_" + t.id;
+const taskOf = k => k.startsWith("t_") ? tasks.find(t => t.id === k.slice(2)) : tasks.find(t => t.msg === k);
+const canEdit = t => (t.status === "todo" || t.status === "doing") && (t.byUid === me.uid || lvl() >= 2);
 const toEmail = u => u.trim().toLowerCase() + "@" + USER_DOMAIN;
 const validUser = u => /^[a-z0-9._-]{3,30}$/.test(u);
 
@@ -168,7 +176,14 @@ $("setupf").onsubmit = async e => {
 
 /* ================= الاشتراكات ================= */
 let logs = [];
-function stopAll() { logs = []; unsubs.forEach(f => f()); unsubs = []; Object.values(chanSubs).forEach(f => f()); chanSubs = {}; msgsBy = {}; tasksBy = {}; msgs = []; tasks = []; users = {} }
+function stopAll() {
+  logs = []; unsubs.forEach(f => f()); unsubs = [];
+  Object.values(chanSubs).forEach(o => Object.values(o).forEach(f => f())); chanSubs = {};
+  Object.values(extraSubs).forEach(f => f()); extraSubs = {}; extra = {}; thrSub?.(); thrSub = null; thrMsgs = [];
+  msgsBy = {}; tasksBy = {}; msgs = []; tasks = []; users = {}; openReady = {}; firstLoad = {}; chLimit = {}; logOn = false; started = false; cfgReady = false; cfg = clone(DEF); CH = [];
+}
+// عدّاد القراءات للاختبار بس
+const count = s => { if (useEmu && !s.metadata.fromCache) window.__reads = (window.__reads || 0) + (s.docChanges ? s.docChanges().length : 1) };
 
 function start() {
   status("");
@@ -180,43 +195,106 @@ function start() {
   }, () => signOut(auth)));
   unsubs.push(onSnapshot(dc("config", "main"), s => {
     if (s.exists()) { const d = s.data(); if (Array.isArray(d.channels) && d.channels.length) cfg = { channels: d.channels, doneRule: d.doneRule || "all" } }
-    applyCfg();
+    cfgReady = true; applyCfg();
   }, e => fail("خطأ بتحميل الإعدادات", e)));
   unsubs.push(onSnapshot(col("members"), s => {
-    users = {}; s.docs.forEach(d => users[d.id] = { id: d.id, ...d.data() });
+    count(s); users = {}; s.docs.forEach(d => users[d.id] = { id: d.id, ...d.data() });
     drawTasks(); drawMsgs(); if (!dirty) drawAdmin();
   }, e => fail("خطأ بتحميل الأشخاص", e)));
   updateDoc(dc("members", me.uid), { lastSeen: Date.now() }).catch(() => { });
-  if (lvl() >= 3) unsubs.push(onSnapshot(query(col("log"), orderBy("at", "desc"), limit(150)), s => { logs = s.docs.map(d => ({ id: d.id, ...d.data() })); drawLog() }, e => fail("خطأ بتحميل السجل", e)));
+}
+// السجل بينحمّل بس لما المدير يفتح شاشة الإدارة
+function subLog() {
+  if (logOn || lvl() < 3) return; logOn = true;
+  unsubs.push(onSnapshot(query(col("log"), orderBy("at", "desc"), limit(100)), s => { count(s); logs = s.docs.map(d => ({ id: d.id, ...d.data() })); drawLog() }, e => fail("خطأ بتحميل السجل", e)));
 }
 
-// اشتراك لكل قسم ظاهر: رسائله ومهامه
+// اشتراك لكل قسم ظاهر: رسائله ومهامه المفتوحة. المنجزة بتنحمّل لما ينفتح القسم أو لوحة المهام
 function syncChannelSubs() {
   const want = new Set(CH.map(c => c[0]));
-  for (const k of Object.keys(chanSubs)) if (!want.has(k)) { chanSubs[k](); delete chanSubs[k]; delete msgsBy[k]; delete tasksBy[k] }
-  for (const k of want) if (!chanSubs[k]) {
-    chLimit[k] = chLimit[k] || PAGE;
-    const a = onSnapshot(query(col("messages"), where("ch", "==", k), orderBy("at", "desc"), limit(chLimit[k])), s => {
-      const before = new Set((msgsBy[k] || []).map(m => m.id));
-      msgsBy[k] = s.docs.map(d => ({ id: d.id, ...d.data() }));
-      if (firstLoad[k]) { const fresh = msgsBy[k].filter(m => !before.has(m.id) && m.uid !== me.uid); if (fresh.length) notify(fresh[0]) }
-      firstLoad[k] = true;
-      rebuild();
-    }, e => fail("خطأ بتحميل رسائل " + chName(k), e));
-    // المهام المفتوحة كلها + آخر 30 مهمة منجزة
-    let open = [], done = [];
-    const b = onSnapshot(query(col("tasks"), where("dept", "==", k), where("status", "in", ["todo", "doing"])), s => {
-      open = s.docs.map(d => ({ id: d.id, ...d.data() })); tasksBy[k] = [...open, ...done]; rebuildTasks();
-    }, e => fail("خطأ بتحميل مهام " + chName(k), e));
-    const c = onSnapshot(query(col("tasks"), where("dept", "==", k), where("status", "==", "done"), orderBy("doneAt", "desc"), limit(30)), s => {
-      done = s.docs.map(d => ({ id: d.id, ...d.data() })); tasksBy[k] = [...open, ...done]; rebuildTasks();
-    }, e => fail("خطأ بتحميل المهام المنجزة " + chName(k), e));
-    chanSubs[k] = () => { a(); b(); c() };
-  }
+  for (const k of Object.keys(chanSubs)) if (!want.has(k)) { Object.values(chanSubs[k]).forEach(f => f()); delete chanSubs[k]; delete msgsBy[k]; delete tasksBy[k]; delete openReady[k] }
+  for (const k of want) if (!chanSubs[k]) { chanSubs[k] = {}; tasksBy[k] = { open: [], done: [] }; subMsgs(k); subOpen(k) }
+  if (ch) subDone(ch);
+  if ($("tasks").classList.contains("on")) subAllDone();
   rebuild(); rebuildTasks();
 }
-function rebuild() { msgs = Object.values(msgsBy).flat(); drawMsgs(); if ($("search").classList.contains("on")) drawSearch() }
-function rebuildTasks() { tasks = Object.values(tasksBy).flat(); drawTasks(); drawMsgs() }
+function subMsgs(k) {
+  chLimit[k] = chLimit[k] || (k === ch ? PAGE : PAGE_BG);
+  chanSubs[k].m?.();
+  chanSubs[k].m = onSnapshot(query(col("messages"), where("ch", "==", k), orderBy("at", "desc"), limit(chLimit[k])), { includeMetadataChanges: true }, s => {
+    count(s);
+    const before = new Set((msgsBy[k] || []).map(m => m.id));
+    msgsBy[k] = s.docs.map(d => ({ id: d.id, ...d.data(), pend: d.metadata.hasPendingWrites }));
+    const fresh = firstLoad[k] ? msgsBy[k].filter(m => !before.has(m.id) && m.uid !== me.uid && !m.deleted) : [];
+    firstLoad[k] = true;
+    rebuild();
+    if (fresh.length) notify(fresh);
+  }, e => fail("خطأ بتحميل رسائل " + chName(k), e));
+}
+function subOpen(k) {
+  chanSubs[k].o = onSnapshot(query(col("tasks"), where("dept", "==", k), where("status", "in", ["todo", "doing"])), s => {
+    count(s); tasksBy[k].open = s.docs.map(d => ({ id: d.id, ...d.data() })); openReady[k] = true; rebuildTasks(); onReady();
+  }, e => fail("خطأ بتحميل مهام " + chName(k), e));
+}
+function subDone(k) {
+  if (!chanSubs[k] || chanSubs[k].d) return;
+  chanSubs[k].d = onSnapshot(query(col("tasks"), where("dept", "==", k), where("status", "==", "done"), orderBy("doneAt", "desc"), limit(DONE_PAGE)), s => {
+    count(s); tasksBy[k].done = s.docs.map(d => ({ id: d.id, ...d.data() })); rebuildTasks();
+  }, e => fail("خطأ بتحميل المهام المنجزة " + chName(k), e));
+}
+const subAllDone = () => CH.forEach(c => subDone(c[0]));
+// رسالة قديمة مش محمّلة (مثلاً وصلها رد جديد): منجيبها لحالها
+function need(id) {
+  if (!id || id.startsWith("t_") || extraSubs[id] || Object.keys(extraSubs).length > 40 || msgs.some(m => m.id === id)) return;
+  extraSubs[id] = onSnapshot(dc("messages", id), s => { count(s); if (s.exists()) { extra[id] = { id, ...s.data() }; rebuild() } }, () => { });
+}
+function rebuild() {
+  const all = new Map();
+  for (const m of [...Object.values(extra), ...thrMsgs, ...Object.values(msgsBy).flat()]) if (seeDept(m.ch)) all.set(m.id, m);
+  msgs = [...all.values()];
+  drawMsgs(); if ($("search").classList.contains("on")) drawSearch();
+  msgs.filter(m => m.ch === ch && m.parent && !m.deleted).forEach(m => need(m.parent));
+}
+function rebuildTasks() { tasks = Object.values(tasksBy).flatMap(x => [...x.open, ...x.done.filter(d => !x.open.some(o => o.id === d.id))]); drawTasks(); drawMsgs(); if ($("search").classList.contains("on")) drawSearch() }
+// أول ما توصل مهام كل الأقسام: منفحص شو الجديد عليي
+function onReady() {
+  if (!CH.length || !CH.every(c => openReady[c[0]])) return;
+  if (!started) {
+    started = true;
+    // العامل بيفتح لوحة المهام على مهامه إذا عنده مهام
+    if (lvl() === 1 && myOpen().length) { $("fwho").value = "me"; drawTasks() }
+    dayPop();
+  }
+  checkMine();
+}
+const myOpen = () => tasks.filter(t => t.whoUid === me.uid && (t.status === "todo" || t.status === "doing") && !isLater(t));
+// تنبيه لما تنعطى مهمة: منتذكر على الجهاز المهام اللي انحكى عنها
+function checkMine() {
+  const key = "asg_" + FID + "_" + me.uid, old = ls.get(key, null), known = new Set(old || []);
+  tasks.forEach(t => { if (known.has(t.id) && t.whoUid !== me.uid) known.delete(t.id) });
+  const fresh = myOpen().filter(t => !known.has(t.id));
+  fresh.forEach(t => known.add(t.id));
+  ls.set(key, [...known].slice(-300));
+  const tell = old ? fresh.filter(t => (t.editUid || t.byUid) !== me.uid) : [];
+  if (!tell.length) return;
+  beep();
+  const one = tell.length === 1 ? tell[0] : null;
+  const title = one ? `📌 مهمة جديدة إلك من ${one.editBy || one.by || ""}` : `📌 عندك ${tell.length} مهام جديدة`, body = one ? one.title + (one.due ? " · ⏰ " + one.due : "") : tell.map(t => t.title).join("، ");
+  toast(title, body, () => one ? openTask(one) : showMine()); sysNote(title, body, "task");
+}
+function showMine() { show("tasks"); $("fwho").value = "me"; drawTasks() }
+// "اليوم عندك": مرة وحدة باليوم، وبس إذا في شي مستعجل
+function dayPop() {
+  const key = "day_" + FID + "_" + me.uid, td = today();
+  if (ls.get(key, "") === td || document.hidden || document.querySelector(".dlg.on") || document.activeElement?.value) return;
+  const mine = myOpen(), late = mine.filter(t => t.due && t.due < td), now = mine.filter(t => t.due === td || (t.showAt === td && !(t.due && t.due < td)));
+  const rev = canDone() ? tasks.filter(t => t.status === "doing" && t.reviewAt) : [];
+  if (!late.length && !now.length && !rev.length) return;
+  ls.set(key, td);
+  const li = (h, l) => l.length ? `<h4>${h} (${l.length})</h4>` + l.slice(0, 6).map(t => `<button type="button" class="res" data-open="${esc(t.id)}"><b>${esc(t.title)}</b><small>${esc(chName(t.dept))}${t.due ? " · ⏰ " + esc(t.due) : ""}</small></button>`).join("") : "";
+  $("daylist").innerHTML = li("⏰ متأخرة", late) + li("🗓 موعدها اليوم", now) + li("✋ بانتظار تأكيدك", rev);
+  $("ddlg").classList.add("on");
+}
 
 /* ================= السجل والمعامل ================= */
 // كل عملية مهمة بتنكتب بالسجل باسم صاحبها، بنفس دفعة الحفظ
@@ -244,7 +322,7 @@ $("fform").onsubmit = async e => {
   newFactoryOps(b, f, n, { uid: me.uid, name: me.name, username: me.username });
   try { await b.commit(); ls.set("fac_" + me.uid, f); location.reload() } catch (er) { $("ferr").textContent = "ما انعمل: " + (er.message || er) }
 };
-const ACT = { status: "غيّر حالة", done: "✅ علّم تم", reopen: "↩️ رجّع مهمة", del_task: "🗑 حذف مهمة", restore: "♻️ استرجع مهمة", del_msg: "🗑 حذف رسالة", new_task: "📌 مهمة جديدة", member_add: "👤 ضاف شخص", member_edit: "⚙️ عدّل صلاحيات", member_off: "⏸ وقّف/فعّل شخص", member_del: "🗑 شال شخص" };
+const ACT = { status: "غيّر حالة", done: "✅ علّم تم", reopen: "↩️ رجّع مهمة", del_task: "🗑 حذف مهمة", restore: "♻️ استرجع مهمة", del_msg: "🗑 حذف رسالة", new_task: "📌 مهمة جديدة", edit_task: "✏️ عدّل مهمة", review: "✋ بلّغ إنه خلّص", unreview: "↩️ قال لسا ما خلصت", member_add: "👤 ضاف شخص", member_edit: "⚙️ عدّل صلاحيات", member_off: "⏸ وقّف/فعّل شخص", member_del: "🗑 شال شخص" };
 function drawLog() {
   if (!me || lvl() < 3) return;
   const f = $("lfilter").value;
@@ -261,27 +339,50 @@ $("alog").onclick = async e => {
 /* ================= التنبيهات ================= */
 function beep() { try { if (!actx) return; const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; g.gain.setValueAtTime(.15, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .3); o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + .3) } catch { } }
 addEventListener("pointerdown", () => { if (!actx) try { actx = new AudioContext() } catch { } }, { once: true });
-function notify(m) {
-  beep();
-  const mention = m.text?.includes("@" + me.name);
-  if (document.hidden && "Notification" in window && Notification.permission === "granted") {
-    const title = (mention ? "📣 " : "") + m.who + " · " + chName(m.ch), body = m.text || "📷 صورة";
-    navigator.serviceWorker?.getRegistration().then(r => r ? r.showNotification(title, { body, icon: "icons/icon-192.png", tag: m.ch }) : new Notification(title, { body })).catch(() => { });
-  }
+function sysNote(title, body, tag) {
+  if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
+  navigator.serviceWorker?.getRegistration().then(r => r ? r.showNotification(title, { body, icon: "icons/icon-192.png", tag }) : new Notification(title, { body })).catch(() => { });
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { markSeen(); drawCh() } });
+// رد بيخصني: على رسالتي، أو على مهمة أنا طالبها أو ماسكها، أو فيه اسمي
+function concerns(m) {
+  if (!m.parent || m.uid === me.uid) return false;
+  if ((m.text || "").includes("@" + me.name)) return true;
+  const p = msgs.find(x => x.id === m.parent), t = taskOf(m.parent);
+  return p?.uid === me.uid || (!!t && [t.byUid, t.whoUid, t.startUid].includes(me.uid));
+}
+function notify(list) {
+  beep();
+  const m = list.find(x => (x.text || "").includes("@" + me.name)) || list.find(concerns) || list[0];
+  const mention = (m.text || "").includes("@" + me.name), title = (mention ? "📣 " : m.parent ? "↩️ " : "") + m.who + " · " + chName(m.ch), body = m.text || "📷 صورة";
+  sysNote(title, body, m.ch);
+  const looking = $("chats").classList.contains("on") && m.ch === ch && !document.hidden;
+  if ((mention || concerns(m)) && !looking) toast(title, body, () => m.parent ? openKey(m.parent, m.ch) : goMsg(m.id));
+}
+// شريط صغير فوق بيختفي لحاله، وإذا انضغط بيفتح الشي
+function toast(title, body, go) {
+  const el = document.createElement("button"); el.type = "button"; el.className = "toast";
+  el.innerHTML = `<b>${esc(title)}</b>${body ? `<span>${esc(String(body).slice(0, 120))}</span>` : ""}`;
+  el.innerHTML += `<i aria-label="إغلاق">✕</i>`;
+  el.onclick = e => { el.remove(); if (e.target.tagName !== "I") go?.() };
+  $("toasts").append(el); while ($("toasts").children.length > 3) $("toasts").firstChild.remove();
+  setTimeout(() => el.remove(), 9000);
+}
+// حالة النت: اللي بينكتب بدون نت بينحفظ على الجهاز وبينبعت لحاله
+const net = () => { $("off").hidden = navigator.onLine };
+addEventListener("online", net); addEventListener("offline", net); net();
+document.addEventListener("visibilitychange", () => { if (!document.hidden && me) { markSeen(); drawCh(); if (started) dayPop() } });
 
 /* ================= الإعدادات والأقسام ================= */
 function visMap(chs) { const v = {}; chs.forEach(c => v[c.id] = c.vis || 1); return v }
 function applyCfg() {
   if (me) { $("taskbtn").hidden = !perm("task"); $("addt").hidden = !perm("task"); $("clip").hidden = !perm("files") }
-  if (!me) return;
+  if (!me || !cfgReady) return;
   CH = cfg.channels.filter(canSeeCh).map(c => [c.id, c.name]);
   if (!CH.some(c => c[0] === ch)) { ch = CH[0]?.[0] || ""; closeThread() }
   const fv = $("fdept").value;
   $("fdept").innerHTML = `<option value="">كل الأقسام</option>` + CH.map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
   $("fdept").value = CH.some(c => c[0] === fv) ? fv : "";
-  $("tdept").innerHTML = CH.map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
+  if (!$("tdlg").classList.contains("on")) $("tdept").innerHTML = CH.map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
   $("admtab").hidden = lvl() < 3;
   if (lvl() >= 3) drawLog();
   if (lvl() < 3 && $("admin").classList.contains("on")) show("chats");
@@ -303,15 +404,24 @@ function fileHtml(m) {
   if (src === undefined) loadFile(m.fileId);
   return src ? `<a href="#" data-a="img" data-f="${esc(m.fileId)}"><img src="${esc(src)}" alt="صورة" loading="lazy"></a>` : `<img class="loading" alt="جاري تحميل الصورة">`;
 }
+// الصورة بتنحفظ على الجهاز بعد أول تحميل، فما بتنسحب من السيرفر مرة تانية
+const IMGS = "ma3mal-img", imgUrl = id => "./img/" + FID + "/" + id;
 async function loadFile(id) {
   fileCache[id] = null;
-  try { const s = await getDoc(dc("files", id)); const d = s.data()?.data; fileCache[id] = typeof d === "string" && d.startsWith("data:image/") ? d : ""; drawMsgs() }
-  catch { fileCache[id] = "" }
+  try {
+    const c = await window.caches?.open(IMGS).catch(() => null), hit = await c?.match(imgUrl(id));
+    let d = hit ? await hit.text() : "";
+    if (!d) { const s = await getDoc(dc("files", id)); count(s); d = s.data()?.data; if (typeof d === "string" && d.startsWith("data:image/")) c?.put(imgUrl(id), new Response(d)).catch(() => { }) }
+    fileCache[id] = typeof d === "string" && d.startsWith("data:image/") ? d : ""; drawMsgs();
+  } catch { fileCache[id] = "" }
 }
 function badge(m) {
   const t = tasks.find(x => x.msg === m.id);
   if (!t) return perm("task") ? `<button data-a="mk">📌 حوّلها لمهمة</button>` : "";
   const B = fl(t.dept); let nx = t.status === "todo" ? "doing" : t.status === "doing" ? "done" : ""; if (nx === "done" && !canDone()) nx = "";
+  const rv = t.status === "doing" && t.reviewAt;
+  if (rv) return `<span class="badge rev">✋ بانتظار التأكيد · ${esc(t.reviewBy)}</span>${nx ? `<button class="mb" data-a="st" data-id="${esc(t.id)}" data-s="done">${B.fin}</button>` : ""}`;
+  if (t.status === "doing" && !nx) return `<span class="badge doing">${B.doing}${t.startBy ? " · " + esc(t.startBy) : ""}</span><button class="mb" data-a="rev" data-id="${esc(t.id)}">✋ خلصت، تأكدوا</button>`;
   return `<span class="badge ${t.status}">${B[t.status]}${t.status === "doing" && t.startBy ? " · " + esc(t.startBy) : t.who && t.status !== "done" ? " · " + esc(t.who) : ""}${t.status === "done" && t.doneBy ? " · " + esc(t.doneBy) : ""}</span>${nx ? `<button class="mb" data-a="st" data-id="${esc(t.id)}" data-s="${nx}">${nx === "done" ? B.fin : B.go}</button>` : ""}`;
 }
 function msgHtml(m, inThread) {
@@ -322,14 +432,14 @@ function msgHtml(m, inThread) {
   const rx = m.react || {}, mine = m.uid === me.uid;
   const men = (m.text || "").includes("@" + me.name) && !mine;
   const canDel = mine || lvl() >= 3;
-  return `<div class="m ${mine ? "mine" : ""} ${men ? "men" : ""}" data-id="${esc(m.id)}"><span class="w">${esc(m.who)}</span><span class="t">${fmt(m.at)}</span>${m.pinned ? '<span class="pin">📍</span>' : ""}
+  return `<div class="m ${mine ? "mine" : ""} ${men ? "men" : ""}" data-id="${esc(m.id)}"><span class="w">${esc(m.who)}</span><span class="t">${fmt(m.at)}</span>${m.pend ? '<span class="t pend">🕓 عم تنبعت…</span>' : ""}${m.pinned ? '<span class="pin">📍</span>' : ""}
  ${m.text ? `<p>${rich(m.text)}</p>` : ""}${fileHtml(m)}
  <div class="acts2">${RX.filter(e => rx[e]?.length).map(e => `<button class="rx ${rx[e].includes(me.uid) ? "me" : ""}" data-a="rx" data-e="${e}" title="${esc(rx[e].map(nameOf).join("، "))}">${e} ${rx[e].length}</button>`).join("")}
  <button data-a="pick" aria-label="تفاعل">😊+</button>
  ${inThread ? "" : `<button data-a="th">↩️ رد</button>${perm("pin") ? `<button data-a="pin">${m.pinned ? "📍 فك التثبيت" : "📍 تثبيت"}</button>` : ""}${badge(m)}`}
  ${canDel ? `<button data-a="del" aria-label="حذف">🗑</button>` : ""}</div>${repsHtml}</div>`;
 }
-function unread(k) { return msgs.filter(m => m.ch === k && !m.deleted && !m.parent && m.uid !== me.uid && (m.at || 0) > (seen[k] || 0)).length }
+function unread(k) { return msgs.filter(m => m.ch === k && !m.deleted && (!m.parent || concerns(m)) && m.uid !== me.uid && (m.at || 0) > (seen[k] || 0)).length }
 function markSeen() { if (!me || document.hidden || !$("chats").classList.contains("on") || !ch) return; seen[ch] = Date.now(); ls.set("seen_" + FID + "_" + me.uid, seen) }
 function drawCh() {
   if (!me) return;
@@ -338,8 +448,8 @@ function drawCh() {
   $("chname").textContent = ch ? "# " + chName(ch) : "ما في أقسام";
   $("unr").innerHTML = tot ? `<span class="dot">${tot}</span>` : "";
   document.title = (tot ? `(${tot}) ` : "") + "تنظيم العمل · " + APP_NAME;
-  const myOpen = tasks.filter(t => t.whoUid === me.uid && t.status !== "done" && !isLater(t)).length;
-  $("mine").innerHTML = myOpen ? `<span class="dot">${myOpen}</span>` : "";
+  const mo = myOpen().length, rv = canDone() ? tasks.filter(t => t.status === "doing" && t.reviewAt).length : 0;
+  $("mine").innerHTML = (mo ? `<span class="dot">${mo}</span>` : "") + (rv ? `<span class="dot rev">✋${rv}</span>` : "");
   const w = words(ch);
   $("txt").placeholder = ch === "purchasing" ? "شو لازم نشتري؟" : w !== W0 ? `اكتب رسالة، أو ${w[0]}…` : "اكتب رسالة…";
 }
@@ -352,52 +462,86 @@ function drawMsgs() {
   if (!me) return;
   drawCh(); drawPins();
   const box = $("msgs"), near = box.scrollHeight - box.scrollTop - box.clientHeight < 150;
-  const list = msgs.filter(m => m.ch === ch && !m.parent).sort((a, b) => (a.at || 0) - (b.at || 0));
-  const more = (msgsBy[ch]?.length || 0) >= (chLimit[ch] || PAGE) ? `<button class="small" id="older" type="button" style="align-self:center">⬆ تحميل رسائل أقدم</button>` : "";
-  box.innerHTML = list.length ? more + list.map(m => msgHtml(m)).join("") : `<div class="empty">${firstLoad[ch] ? "ما في رسائل بهاي القناة لسا. ابدأ المحادثة." : "جاري التحميل…"}</div>`;
+  // نقاش مهمة انعملت من اللوحة بيطلع بالقسم كبطاقة صغيرة، عند آخر رد
+  const tk = {}; msgs.forEach(m => { if (m.ch === ch && m.parent?.startsWith("t_") && !m.deleted) { const x = tk[m.parent] = tk[m.parent] || { key: m.parent, at: 0, ttl: "" }; if (m.at > x.at) x.at = m.at; x.ttl = m.ttl || x.ttl } });
+  const list = [...msgs.filter(m => m.ch === ch && !m.parent), ...Object.values(tk)].sort((a, b) => (a.at || 0) - (b.at || 0));
+  const more = (msgsBy[ch]?.length || 0) >= (chLimit[ch] || PAGE_BG) ? `<button class="small" id="older" type="button" style="align-self:center">⬆ تحميل رسائل أقدم</button>` : "";
+  box.innerHTML = list.length ? more + list.map(m => m.key ? tkHtml(m) : msgHtml(m)).join("") : `<div class="empty">${firstLoad[ch] ? "ما في رسائل بهاي القناة لسا. ابدأ المحادثة." : "جاري التحميل…"}</div>`;
   if (near || drawMsgs.last !== ch) { box.scrollTop = box.scrollHeight; drawMsgs.last = ch }
   markSeen(); drawThread();
 }
+function tkHtml(x) {
+  const t = taskOf(x.key), rs = msgs.filter(m => m.parent === x.key).sort((a, b) => (a.at || 0) - (b.at || 0));
+  return `<div class="m tk" data-id="${esc(x.key)}"><span class="w">📌 مهمة</span><p>${rich(t?.title || x.ttl || "مهمة")}</p><div class="acts2"><button data-a="th">↩️ رد</button>${t ? `<span class="badge ${t.status === "doing" && t.reviewAt ? "rev" : t.status}">${t.status === "doing" && t.reviewAt ? "✋ بانتظار التأكيد" : fl(t.dept)[t.status]}</span>` : ""}</div><div class="reps">${rs.length > 5 ? `<button class="more" data-a="th">عرض كل الردود (${rs.length})</button>` : ""}${rs.slice(-5).map(r => msgHtml(r, true)).join("")}</div></div>`;
+}
 function drawThread() {
   if (!openT) return;
-  const p = msgs.find(m => m.id === openT); if (!p) { closeThread(); return }
-  $("tparent").innerHTML = `<b>${esc(p.who)}:</b> ${p.text ? rich(p.text) : ""}${fileHtml(p)}`;
-  const r = msgs.filter(m => m.parent === openT).sort((a, b) => a.at - b.at);
-  const box = $("tmsgs"); box.innerHTML = r.length ? r.map(m => msgHtml(m, true)).join("") : `<div class="empty">ما في ردود لسا.</div>`;
-  box.scrollTop = box.scrollHeight;
+  const p = openT.startsWith("t_") ? null : msgs.find(m => m.id === openT), t = taskOf(openT), r = msgs.filter(m => m.parent === openT).sort((a, b) => a.at - b.at);
+  $("tparent").innerHTML = t ? cardHtml(t, true) + (p ? fileHtml(p) : "") : p ? `<b>${esc(p.who)}:</b> ${p.text ? rich(p.text) : ""}${fileHtml(p)}` : `<b>${esc(r.find(m => m.ttl)?.ttl || "جاري التحميل…")}</b>`;
+  $("thead").textContent = t ? "📌 المهمة والردود" : "الردود";
+  const box = $("tmsgs"), near = box.scrollHeight - box.scrollTop - box.clientHeight < 150;
+  box.innerHTML = r.length ? r.map(m => msgHtml(m, true)).join("") : `<div class="empty">ما في ردود لسا.${t ? " اكتب سؤال أو ابعت صورة عن هالمهمة." : ""}</div>`;
+  if (near || drawThread.last !== openT) { box.scrollTop = box.scrollHeight; drawThread.last = openT }
 }
-function closeThread() { openT = null; $("thread").classList.remove("on") }
-function openThread(id) { openT = id; $("thread").classList.add("on"); drawThread(); $("ttxt").focus() }
+function closeThread() {
+  openT = null; drawThread.last = null; $("thread").classList.remove("on"); clearFile("t"); thrSub?.(); thrSub = null; thrMsgs = [];
+  if (backTo) { const v = backTo; backTo = ""; show(v) }
+}
+function openThread(id) {
+  if (openT !== id) {
+    thrSub?.(); thrMsgs = []; clearFile("t"); openT = id;
+    // كل ردود هالنقاش، حتى القديمة
+    thrSub = onSnapshot(query(col("messages"), where("ch", "==", ch), where("parent", "==", id), limit(200)), { includeMetadataChanges: true }, s => { count(s); thrMsgs = s.docs.map(d => ({ id: d.id, ...d.data(), pend: d.metadata.hasPendingWrites })); rebuild() }, e => fail("خطأ بتحميل الردود", e));
+  }
+  need(id); $("thread").classList.add("on"); drawThread(); if (matchMedia("(min-width:801px)").matches) $("ttxt").focus();
+}
+// فتح نقاش من أي شاشة، والرجعة لنفس الشاشة لما ينسكّر
+function openKey(key, dept) {
+  const from = document.querySelector(".view.on")?.id;
+  if (openT) { backTo = ""; closeThread() }
+  ch = dept; ls.set("ch_" + FID + "_" + me.uid, ch); subDone(ch); show("chats"); backTo = from && from !== "chats" ? from : "";
+  openThread(key);
+}
+const openTask = t => openKey(keyOf(t), t.dept);
 
 /* ================= المهام ================= */
+function cardHtml(t, inThread) {
+  const s = t.status, td = today(), later = isLater(t), rv = s === "doing" && t.reviewAt;
+  // المهمة بتمشي لقدام بس: مطلوب ← قيد العمل ← منجزة. المنجزة مقفولة
+  const moves = later ? [] : s === "todo" ? [ST[1]] : s === "doing" && canDone() ? [ST[2]] : [];
+  const canDel = s === "done" ? owner : perm("del") || (!t.msg && t.byUid === me.uid);
+  const n = inThread ? 0 : msgs.filter(m => m.parent === keyOf(t) && !m.deleted).length, id = esc(t.id);
+  return `<div class="card p${t.prio} ${rv ? "rv" : ""}"><b>${rich(t.title)}</b><div class="meta">${later ? `<span>🗓 بتظهر ${esc(t.showAt)}</span>` : ""}<span>${esc(chName(t.dept))}</span>${t.who ? `<span>👤 ${esc(t.who)}</span>` : s !== "done" ? `<span>👤 بدون مسؤول</span>` : ""}<span>${PR[t.prio] || ""}</span>${t.due ? `<span class="${t.due < td && s !== "done" ? "late" : ""}">⏰ ${esc(t.due)}</span>` : ""}</div>
+ <div class="meta">${t.by ? `<span>✍️ ${esc(t.by)}</span>` : ""}${t.startBy && s !== "todo" ? `<span>⏳ بلّش ${esc(t.startBy)} ${fmt(t.startAt)}</span>` : ""}${rv ? `<span class="rvt">✋ ${esc(t.reviewBy)} قال خلصت ${fmt(t.reviewAt)}، بانتظار التأكيد</span>` : ""}${t.doneBy && s === "done" ? `<span>✅ أنهاها ${esc(t.doneBy)} ${fmt(t.doneAt)}</span>` : ""}${t.editBy ? `<span>✏️ عدّلها ${esc(t.editBy)} ${fmt(t.editAt)}</span>` : ""}</div>
+ <div class="acts">${moves.map(x => `<button class="go" data-id="${id}" data-s="${x[0]}">← ${esc(t.msg ? words(t.dept)[SI[x[0]]] : x[1])}</button>`).join("")}${s === "doing" && !canDone() && !rv ? `<button class="go" data-id="${id}" data-rev="1">✋ خلصت، تأكدوا</button>` : ""}${rv && canDone() ? `<button data-id="${id}" data-rev="0">↩️ لسا ما خلصت</button>` : ""}${inThread ? "" : `<button data-id="${id}" data-th="1">💬 ${n ? "الردود (" + n + ")" : "رد"}</button>`}${canEdit(t) ? `<button data-id="${id}" data-edit="1">✏️ تعديل</button>` : ""}${canDel && !inThread ? `<button data-id="${id}" data-del="1">حذف</button>` : ""}${s === "done" ? `<span class="lock">🔒 مقفولة</span>` : ""}</div></div>`;
+}
 function drawTasks() {
   if (!me) return;
-  const fd = $("fdept").value, fw = $("fwho").value;
-  const td = today();
-  const all = tasks.filter(t => seeDept(t.dept) && (!fd || t.dept === fd) && (!fw || (fw === "me" ? t.whoUid === me.uid : t.whoUid === fw)));
+  const fd = $("fdept").value, us = activeUsers();
+  let fw = $("fwho").value;
+  $("fwho").innerHTML = `<option value="">كل المهام</option><option value="me">مهامي أنا</option><option value="none">بدون مسؤول</option><option value="rev">✋ بانتظار التأكيد</option>` + us.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join("");
+  if (![...$("fwho").options].some(o => o.value === fw)) fw = "";
+  $("fwho").value = fw;
+  const inDept = tasks.filter(t => seeDept(t.dept) && (!fd || t.dept === fd)), openNow = inDept.filter(t => t.status !== "done" && !isLater(t));
+  const pick = (t, w) => !w || (w === "me" ? t.whoUid === me.uid : w === "none" ? !t.whoUid : w === "rev" ? t.status === "doing" && !!t.reviewAt : t.whoUid === w);
+  $("tchips").innerHTML = [["me", "مهامي"], ["none", "بدون مسؤول"], ["rev", "✋ للتأكيد"], ["", "الكل"]].map(([w, l]) => { const n = openNow.filter(t => pick(t, w)).length; return `<button type="button" data-w="${w}" aria-pressed="${fw === w}">${l}${n ? ` <i>${n}</i>` : ""}</button>` }).join("");
+  const all = inDept.filter(t => pick(t, fw));
   // المهام المجدولة بتضل مخفية لحد تاريخها، وبعدين بتطلع لحالها بـ "مطلوب"
   const sched = all.filter(t => isLater(t)).sort((a, b) => a.showAt.localeCompare(b.showAt));
   const list = all.filter(t => !isLater(t));
   $("sched").hidden = !sched.length;
   $("schedn").textContent = sched.length;
-  $("schedl").innerHTML = sched.map(t => {
-    const canDel = perm("del") || t.byUid === me.uid;
-    return `<div class="card p${t.prio}"><b>${rich(t.title)}</b><div class="meta"><span>🗓 بتظهر ${esc(t.showAt)}</span><span>${esc(chName(t.dept))}</span>${t.who ? `<span>👤 ${esc(t.who)}</span>` : ""}${t.by ? `<span>✍️ ${esc(t.by)}</span>` : ""}</div>${canDel ? `<div class="acts"><button data-id="${esc(t.id)}" data-del="1">حذف</button></div>` : ""}</div>`
+  $("schedl").innerHTML = sched.map(t => cardHtml(t)).join("");
+  $("cols").innerHTML = ST.filter(x => fw !== "rev" || x[0] === "doing").map(([s, l]) => {
+    const c = list.filter(t => t.status === s).sort((a, b) => s === "done" ? (b.doneAt || 0) - (a.doneAt || 0) : !!b.reviewAt - !!a.reviewAt || b.prio - a.prio || (a.due || "9").localeCompare(b.due || "9")).slice(0, s === "done" ? 50 : 500);
+    return `<div class="col ${s}"><h3>${l}<span>${c.length}</span></h3>${c.map(t => cardHtml(t)).join("") || `<div class="empty">لا شيء</div>`}</div>`
   }).join("");
-  $("cols").innerHTML = ST.map(([s, l]) => {
-    const c = list.filter(t => t.status === s).sort((a, b) => s === "done" ? (b.doneAt || 0) - (a.doneAt || 0) : b.prio - a.prio || (a.due || "9").localeCompare(b.due || "9")).slice(0, s === "done" ? 50 : 500);
-    return `<div class="col ${s}"><h3>${l}<span>${c.length}</span></h3>${c.map(t => {
-      // المهمة بتمشي لقدام بس: مطلوب ← قيد العمل ← منجزة. المنجزة مقفولة
-      const moves = s === "todo" ? [ST[1]] : s === "doing" && canDone() ? [ST[2]] : [];
-      const canDel = s === "done" ? owner : perm("del") || (!t.msg && t.byUid === me.uid);
-      return `<div class="card p${t.prio}"><b>${rich(t.title)}</b><div class="meta"><span>${esc(chName(t.dept))}</span>${t.who ? `<span>👤 ${esc(t.who)}</span>` : ""}<span>${PR[t.prio] || ""}</span>${t.due ? `<span class="${t.due < td && s !== "done" ? "late" : ""}">⏰ ${esc(t.due)}</span>` : ""}</div><div class="meta">${t.by ? `<span>✍️ ${esc(t.by)}</span>` : ""}${t.startBy && s !== "todo" ? `<span>⏳ بلّش ${esc(t.startBy)} ${fmt(t.startAt)}</span>` : ""}${t.doneBy && s === "done" ? `<span>✅ أنهاها ${esc(t.doneBy)} ${fmt(t.doneAt)}</span>` : ""}</div><div class="acts">${moves.map(x => `<button data-id="${esc(t.id)}" data-s="${x[0]}">← ${esc(t.msg ? words(t.dept)[SI[x[0]]] : x[1])}</button>`).join("")}${t.msg ? `<button data-go="${esc(t.msg)}">💬 الرسالة</button>` : ""}${canDel ? `<button data-id="${esc(t.id)}" data-del="1">حذف</button>` : ""}${s === "done" ? `<span class="lock">🔒 مقفولة</span>` : ""}</div></div>`
-    }).join("") || `<div class="empty">لا شيء</div>`}</div>`
-  }).join("");
-  const us = activeUsers(), cur = fw;
-  $("fwho").innerHTML = `<option value="">كل الأشخاص</option><option value="me">مهامي أنا</option>` + us.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join("");
-  $("fwho").value = [...$("fwho").options].some(o => o.value === cur) ? cur : "";
-  $("twho").innerHTML = `<option value="">بدون</option>` + us.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join("");
   drawCh();
+}
+// المسؤول: بس الناس اللي بيشوفوا هالقسم
+function fillWho(dept, cur) {
+  $("twho").innerHTML = `<option value="">بدون</option>` + activeUsers().filter(u => userSees(u, dept) || u.id === cur).map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join("");
+  $("twho").value = cur || ""; if ($("twho").selectedIndex < 0) $("twho").value = "";
 }
 const isLater = t => t.status === "todo" && !!t.showAt && t.showAt > today();
 function req(m) {
@@ -431,25 +575,28 @@ function drawSearch() {
   const hl = s => { const t = esc(s), qq = esc(q), i = t.toLowerCase().indexOf(qq); return i < 0 ? t : t.slice(0, i) + "<mark>" + t.slice(i, i + qq.length) + "</mark>" + t.slice(i + qq.length) };
   const ms = msgs.filter(m => !m.deleted && ((m.text || "") + " " + m.who).toLowerCase().includes(q)).sort((a, b) => b.at - a.at).slice(0, 60);
   const ts = tasks.filter(t => (t.title + " " + t.who).toLowerCase().includes(q)).slice(0, 30);
-  $("results").innerHTML = (ts.length ? `<h3>المهام (${ts.length})</h3>` + ts.map(t => `<button class="res" data-task="1"><b>${hl(t.title)}</b><small>${esc(chName(t.dept))} · ${esc(ST.find(x => x[0] === t.status)[1])}${t.who ? " · " + esc(t.who) : ""}</small></button>`).join("") : "") +
-    (ms.length ? `<h3>الرسائل (${ms.length})</h3>` + ms.map(m => `<button class="res" data-go="${esc(m.id)}"><b>${esc(m.who)}</b> ${hl(m.text || "📷 صورة")}<small># ${esc(chName(m.ch))} · ${fmt(m.at)}${m.parent ? " · رد" : ""}</small></button>`).join("") : "") || `<div class="empty">ما لقيت شي.</div>`;
+  $("results").innerHTML = (ts.length ? `<h3>المهام (${ts.length})</h3>` + ts.map(t => `<button class="res" data-task="${esc(t.id)}"><b>${hl(t.title)}</b><small>${esc(chName(t.dept))} · ${esc(ST.find(x => x[0] === t.status)[1])}${t.who ? " · " + esc(t.who) : ""}</small></button>`).join("") : "") +
+    (ms.length ? `<h3>الرسائل (${ms.length})</h3>` + ms.map(m => `<button class="res" data-go="${esc(m.id)}"><b>${esc(m.who)}</b> ${hl(m.text || "📷 صورة")}<small># ${esc(chName(m.ch))} · ${fmt(m.at)}${m.parent ? " · رد" : ""}</small></button>`).join("") : "") || `<div class="empty">ما لقيت شي بالرسائل المحمّلة.</div>`;
+  $("results").innerHTML += `<button class="small" id="deeper" type="button">🔎 دوّر بالرسائل الأقدم كمان</button>`;
 }
 
 /* ================= التنقل ================= */
 function show(v) {
+  if (v !== "chats") backTo = "";
+  if (v === "tasks") subAllDone(); if (v === "admin") subLog();
   document.querySelectorAll("nav.tabs button").forEach(x => x.setAttribute("aria-selected", x.dataset.v === v));
   document.querySelectorAll(".view").forEach(x => x.classList.toggle("on", x.id === v));
   if (v === "chats") drawMsgs(); if (v === "search") { drawSearch(); $("q").focus() } if (v === "admin" && !dirty) drawAdmin();
 }
 function goMsg(id) {
   const m = msgs.find(x => x.id === id); if (!m) return;
-  ch = m.ch; ls.set("ch_" + FID + "_" + me.uid, ch); show("chats");
+  ch = m.ch; ls.set("ch_" + FID + "_" + me.uid, ch); subDone(ch); show("chats");
   if (m.parent) { openThread(m.parent); return }
   const el = document.querySelector(`#msgs .m[data-id="${CSS.escape(id)}"]`);
   if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1800) }
 }
-document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => show(b.dataset.v));
-$("chlist").onclick = e => { const b = e.target.closest("button"); if (!b) return; ch = b.dataset.c; ls.set("ch_" + FID + "_" + me.uid, ch); closeThread(); $("pins").classList.remove("on"); drawMsgs() };
+document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => { if (b.dataset.v === "chats" && backTo) { backTo = ""; closeThread() } show(b.dataset.v) });
+$("chlist").onclick = e => { const b = e.target.closest("button"); if (!b) return; backTo = ""; closeThread(); ch = b.dataset.c; ls.set("ch_" + FID + "_" + me.uid, ch); subDone(ch); $("pins").classList.remove("on"); rebuild() };
 $("pinbtn").onclick = () => $("pins").classList.toggle("on");
 $("pins").onclick = e => { const d = e.target.closest("[data-go]"); if (d) goMsg(d.dataset.go) };
 $("tclose").onclick = closeThread;
@@ -457,15 +604,21 @@ $("tclose").onclick = closeThread;
 /* ================= أفعال الرسائل ================= */
 async function msgAct(e) {
   const b = e.target.closest("[data-a]"); if (!b) return;
-  const el = b.closest(".m"), m = msgs.find(x => x.id === el?.dataset.id) || msgs.find(x => x.id === openT); if (!m) return;
-  const a = b.dataset.a; e.preventDefault();
+  const el = b.closest(".m"), a = b.dataset.a; e.preventDefault();
+  if (a === "th" && el) return openThread(el.dataset.id);
+  if (a === "rev") return askReview(b.dataset.id, true);
+  if (a === "img") return openLb(fileCache[b.dataset.f]);
+  const m = msgs.find(x => x.id === el?.dataset.id) || msgs.find(x => x.id === openT); if (!m) return;
   try {
-    if (a === "img") return openLb(fileCache[b.dataset.f]);
     if (a === "pick") { const p = document.createElement("span"); p.className = "picker"; p.innerHTML = RX.map(x => `<button data-a="rx" data-e="${x}">${x}</button>`).join(""); b.replaceWith(p); return }
     if (a === "rx") { const rx = clone(m.react || {}), l = rx[b.dataset.e] || [], i = l.indexOf(me.uid); i < 0 ? l.push(me.uid) : l.splice(i, 1); rx[b.dataset.e] = l; await updateDoc(dc("messages", m.id), { react: rx }); return }
-    if (a === "th") return openThread(m.id);
     if (a === "pin") return await updateDoc(dc("messages", m.id), { pinned: !m.pinned });
-    if (a === "mk") return await addTask("b" + m.id, req(m));
+    if (a === "mk") {
+      // ممكن تكون مهمة قديمة منجزة ومش محمّلة على الشاشة
+      const had = navigator.onLine ? await getDoc(dc("tasks", "b" + m.id)).catch(() => null) : null;
+      if (had?.exists()) { const s = had.data().status; return toast("هالرسالة إلها مهمة من قبل", s === "deleted" ? "انحذفت، والمدير بيقدر يرجّعها من سجل العمليات" : ST.find(x => x[0] === s)?.[1], () => show("tasks")) }
+      const t = req(m); hintEdit("b" + m.id, t); return await addTask("b" + m.id, t);
+    }
     if (a === "st") return await setStatus(b.dataset.id, b.dataset.s);
     if (a === "del") {
       if (!b.classList.contains("warn")) { b.classList.add("warn"); b.textContent = "متأكد؟ احذف"; return }
@@ -477,9 +630,9 @@ async function msgAct(e) {
   } catch (er) { fail("ما انحفظ", er) }
 }
 $("msgs").onclick = e => {
-  if (e.target.id === "older") { chLimit[ch] = (chLimit[ch] || PAGE) + PAGE; firstLoad[ch] = false; chanSubs[ch]?.(); delete chanSubs[ch]; drawMsgs.last = null; syncChannelSubs(); return }
+  if (e.target.id === "older") { chLimit[ch] = (chLimit[ch] || PAGE_BG) + PAGE; firstLoad[ch] = false; subMsgs(ch); return }
   msgAct(e);
-}; $("tmsgs").onclick = msgAct; $("tparent").onclick = msgAct;
+}; $("tmsgs").onclick = msgAct; $("tparent").onclick = e => e.target.closest("[data-a]") ? msgAct(e) : taskAct(e);
 
 /* ================= الصور ================= */
 // فتح الصورة بنافذة فوق الصفحة
@@ -500,18 +653,22 @@ async function compress(file) {
   }
   throw new Error("الصورة كبيرة كتير");
 }
-$("clip").onclick = () => $("file").click();
-function clearFile() { pending = null; $("file").value = ""; $("fileprev").style.display = "none"; $("fileprev").innerHTML = "" }
-$("file").onchange = () => {
-  const f = $("file").files[0]; pending = f || null;
-  if (!f) return clearFile();
-  const u = URL.createObjectURL(f);
-  $("fileprev").style.display = "flex";
-  $("fileprev").innerHTML = `<img src="${u}" alt=""><span>📷 اكتب تعليق (اختياري) واضغط محادثة أو مهمة</span><button type="button" class="small" id="fcan" aria-label="إلغاء الصورة">✕</button>`;
-  $("fcan").onclick = clearFile;
-  // بعد الكاميرا على الموبايل الصفحة أحياناً بتنزاح، فمنرجّعها لمكانها
-  scrollTo(0, 0); const box = $("msgs"); box.scrollTop = box.scrollHeight;
-};
+// نفس شريط الصورة بالمحادثة ("") وبالردود ("t")
+const pend = { "": null, t: null };
+function clearFile(w = "") { pend[w] = null; $(w + "file").value = ""; $(w + "fileprev").style.display = "none"; $(w + "fileprev").innerHTML = "" }
+for (const w of ["", "t"]) {
+  $(w + "clip").onclick = () => $(w + "file").click();
+  $(w + "file").onchange = () => {
+    const f = $(w + "file").files[0]; pend[w] = f || null;
+    if (!f) return clearFile(w);
+    const box = $(w + "fileprev"), u = URL.createObjectURL(f);
+    box.style.display = "flex";
+    box.innerHTML = `<img src="${u}" alt=""><span>📷 اكتب تعليق (اختياري) ${w ? "واضغط رد" : "واضغط محادثة أو مهمة"}</span><button type="button" class="small" aria-label="إلغاء الصورة">✕</button>`;
+    box.querySelector("button").onclick = () => clearFile(w);
+    // بعد الكاميرا على الموبايل الصفحة أحياناً بتنزاح، فمنرجّعها لمكانها
+    scrollTo(0, 0); const l = $(w ? "tmsgs" : "msgs"); l.scrollTop = l.scrollHeight;
+  };
+}
 
 /* ================= المنشن ================= */
 function sugFor(inp) {
@@ -525,53 +682,127 @@ $("txt").oninput = () => sugFor($("txt"));
 $("sug").onclick = e => { const b = e.target.closest("button"); if (!b) return; const i = $("txt"), pos = i.selectionStart, v = i.value, s = v.slice(0, pos).replace(/@([^\s@]*)$/, "@" + b.dataset.p + " "); i.value = s + v.slice(pos); $("sug").style.display = "none"; i.focus(); i.setSelectionRange(s.length, s.length) };
 
 /* ================= الإرسال ================= */
-$("sendf").onsubmit = async e => {
-  e.preventDefault(); const isTask = e.submitter?.value === "task";
-  const t = $("txt").value.trim(); if ((!t && !pending) || !ch) return;
-  const id = uid(), msg = { ch, uid: me.uid, who: me.name, text: t, at: Date.now() };
-  const btns = $("sendf").querySelectorAll("button"); btns.forEach(b => b.disabled = true);
-  try {
-    if (pending) {
-      $("fileprev").textContent = "⏳ جاري تجهيز الصورة…";
-      const data = await compress(pending), fid = "f" + id;
-      await setDoc(dc("files", fid), { data, uid: me.uid, at: Date.now() });
-      fileCache[fid] = data; msg.fileId = fid;
-      clearFile();
-    }
-    $("txt").value = ""; $("sug").style.display = "none";
-    const b = writeBatch(fs);
-    b.set(dc("messages", id), msg);
-    if (isTask) await addTask("b" + id, req({ id, ...msg }), b);
-    await b.commit();
-  } catch (er) { fail("ما انبعتت الرسالة", er); if (pending) $("fileprev").textContent = "ما انرفعت الصورة: " + (er.message || er) }
+// ما منستنى السيرفر: Firestore بيحفظ العملية على الجهاز وبيبعتها لحاله لما يرجع النت.
+// الرسالة والصورة والمهمة بنفس الدفعة، يا بيوصلوا كلهم يا ولا شي.
+function put(b, m, data) {
+  const id = uid(); if (data) { m.fileId = "f" + id; fileCache[m.fileId] = data; b.set(dc("files", m.fileId), { data, uid: me.uid, at: Date.now() }) }
+  b.set(dc("messages", id), m); return id;
+}
+const newMsg = (c, text) => ({ ch: c, uid: me.uid, who: me.name, text, at: Date.now() });
+async function prep(form, w, what) {
+  const f = pend[w]; if (!f) return "";
+  const btns = form.querySelectorAll("button"); btns.forEach(b => b.disabled = true);
+  $(w + "fileprev").textContent = "⏳ جاري تجهيز الصورة…";
+  try { const d = await compress(f); clearFile(w); return d }
+  catch (er) { fail(what, er); $(w + "fileprev").textContent = "ما انرفعت الصورة: " + (er.message || er); pend[w] = null; return null }
   finally { btns.forEach(b => b.disabled = false) }
+}
+$("sendf").onsubmit = async e => {
+  e.preventDefault(); const isTask = e.submitter?.value === "task", c = ch;
+  const t = $("txt").value.trim(); if ((!t && !pend[""]) || !c) return;
+  const data = await prep($("sendf"), "", "ما انبعتت الصورة"); if (data === null) return;
+  $("txt").value = ""; $("sug").style.display = "none";
+  const b = writeBatch(fs), m = newMsg(c, t), id = put(b, m, data);
+  if (isTask) { const k = req({ id, ...m }); addTask("b" + id, k, b); hintEdit("b" + id, k) }
+  drawMsgs.last = null;
+  b.commit().catch(er => { fail("ما انبعتت الرسالة", er); if (!$("txt").value) $("txt").value = t });
 };
-$("tsend").onsubmit = async e => { e.preventDefault(); const t = $("ttxt").value.trim(); if (!t || !openT) return; $("ttxt").value = ""; try { await setDoc(dc("messages", uid()), { ch, uid: me.uid, who: me.name, text: t, at: Date.now(), parent: openT }) } catch (er) { fail("ما انبعت الرد", er) } };
+$("tsend").onsubmit = async e => {
+  e.preventDefault(); const t = $("ttxt").value.trim(), key = openT, c = ch; if ((!t && !pend.t) || !key) return;
+  const data = await prep($("tsend"), "t", "ما انبعتت الصورة"); if (data === null) return;
+  $("ttxt").value = ""; drawThread.last = null;
+  const b = writeBatch(fs); put(b, { ...newMsg(c, t), parent: key, ...ttlOf(key) }, data);
+  b.commit().catch(er => { fail("ما انبعت الرد", er); if (!$("ttxt").value) $("ttxt").value = t });
+};
+// عنوان المهمة بينحفظ مع الرد حتى يضل النقاش مفهوم إذا انحذفت المهمة
+const ttlOf = key => key.startsWith("t_") ? { ttl: String(taskOf(key)?.title || msgs.find(m => m.parent === key && m.ttl)?.ttl || "").slice(0, 300) } : {};
+// بعد مهمة من المحادثة بدون مسؤول: اقتراح سريع لتحديده
+function hintEdit(id, t) { if (!t.whoUid) toast("📌 انعملت المهمة", "اضغط هون لتحدد المسؤول والموعد", () => { const x = tasks.find(k => k.id === id); if (x) openEdit(x) }) }
 
 /* ================= المهام: أحداث ================= */
 $("fdept").onchange = $("fwho").onchange = drawTasks;
-$("addt").onclick = () => { $("tdept").value = $("fdept").value || ch; $("tshow").min = today(); $("tdlg").classList.add("on"); $("ttitle").focus() };
+$("tchips").onclick = e => { const b = e.target.closest("[data-w]"); if (b) { $("fwho").value = b.dataset.w; drawTasks() } };
+function taskDlg(t) {
+  editId = t?.id || ""; $("tform").reset(); $("tderr").textContent = "";
+  $("tdh").textContent = t ? "✏️ تعديل المهمة" : "مهمة جديدة"; $("tsave").textContent = t ? "حفظ التعديل" : "حفظ المهمة";
+  $("tdept").innerHTML = CH.map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
+  $("tdept").value = t ? t.dept : $("fdept").value || ch; $("tdept").disabled = !!t;
+  fillWho($("tdept").value, t?.whoUid); $("tshow").min = today();
+  $("tshowl").hidden = $("tquick").hidden = !!t && t.status !== "todo";
+  if (t) { $("ttitle").value = t.title; $("tprio").value = String(t.prio || 1); $("tdue").value = t.due || ""; $("tshow").value = t.showAt || ""; $("tshow").min = "" }
+  $("tdlg").classList.add("on"); $("ttitle").focus();
+}
+const openEdit = t => taskDlg(t);
+$("tdept").onchange = () => fillWho($("tdept").value, $("twho").value);
+$("addt").onclick = () => taskDlg();
 $("tquick").onclick = e => { const b = e.target.closest("[data-d]"); if (!b) return; const d = new Date(); d.setDate(d.getDate() + +b.dataset.d); $("tshow").value = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") };
-$("schedl").onclick = e => $("cols").onclick(e);
+$("schedl").onclick = $("cols").onclick = e => taskAct(e);
 // كل 10 دقايق منعيد الرسم حتى تطلع المهام المجدولة بيومها
-setInterval(() => { if (me) drawTasks() }, 600000);
+setInterval(() => { if (me) { drawTasks(); if (started) { checkMine(); dayPop() } } }, 600000);
 $("tcancel").onclick = () => $("tdlg").classList.remove("on");
 $("tform").onsubmit = async e => {
-  e.preventDefault(); const wu = $("twho").value;
-  const t = { title: $("ttitle").value.trim(), dept: $("tdept").value, prio: +$("tprio").value, who: nameOf(wu), whoUid: wu, due: $("tdue").value, showAt: $("tshow").value > today() ? $("tshow").value : "", status: "todo", by: me.name, byUid: me.uid, at: Date.now() };
-  $("tform").reset(); $("tdlg").classList.remove("on");
-  try { await addTask(uid(), t) } catch (er) { fail("ما انحفظت المهمة", er) }
-};
-$("cols").onclick = async e => {
-  const g = e.target.closest("button[data-go]"); if (g) return goMsg(g.dataset.go);
-  const b = e.target.closest("button[data-id]"); if (!b) return;
+  e.preventDefault(); const wu = $("twho").value, title = $("ttitle").value.trim(); if (!title) return;
+  const show2 = $("tshow").value > today() ? $("tshow").value : "";
+  const old = editId && tasks.find(x => x.id === editId);
+  if (editId && (!old || !canEdit(old))) { $("tderr").textContent = "هالمهمة خلصت أو انحذفت، ما عاد فيك تعدّلها."; return }
+  $("tdlg").classList.remove("on");
   try {
-    if (b.dataset.del) { if (!b.classList.contains("warn")) { b.classList.add("warn"); b.textContent = "متأكد؟"; b.style.background = "var(--red)"; b.style.color = "#fff"; return } await delTask(b.dataset.id) }
-    else await setStatus(b.dataset.id, b.dataset.s);
-  } catch (er) { fail("ما انحفظ التعديل", er) }
+    if (!old) return await addTask(uid(), { title, dept: $("tdept").value, prio: +$("tprio").value, who: nameOf(wu), whoUid: wu, due: $("tdue").value, showAt: show2, status: "todo", by: me.name, byUid: me.uid, at: Date.now() });
+    // منحفظ بس اللي تغيّر، وبينكتب بالسجل
+    const p = {}, log = [], prio = +$("tprio").value, due = $("tdue").value, flat = s => String(s || "").replace(/\s+/g, " ").trim();
+    if (flat(title) !== flat(old.title)) { p.title = title; log.push("النص") }
+    if (prio !== old.prio) { p.prio = prio; log.push("الأولوية: " + PR[prio]) }
+    if (wu !== (old.whoUid || "")) { p.who = nameOf(wu); p.whoUid = wu; log.push("المسؤول: " + (nameOf(wu) || "بدون")) }
+    if (due !== (old.due || "")) { p.due = due; log.push("الموعد: " + (due || "بدون")) }
+    if (old.status === "todo" && show2 !== (old.showAt > today() ? old.showAt : "")) { p.showAt = show2; log.push("بتظهر: " + (show2 || "هلأ")) }
+    if (!log.length) return;
+    const b = writeBatch(fs); b.update(dc("tasks", old.id), { ...p, editBy: me.name, editUid: me.uid, editAt: Date.now() });
+    logOp(b, "edit_task", { title: p.title || old.title, ch: old.dept, task: old.id, to: log.join("، ") });
+    await b.commit();
+  } catch (er) { fail(old ? "ما انحفظ التعديل" : "ما انحفظت المهمة", er) }
 };
+// كل أزرار بطاقة المهمة (باللوحة وبالنقاش)
+async function taskAct(e) {
+  const b = e.target.closest("button[data-id]"); if (!b) return; const d = b.dataset, t = tasks.find(x => x.id === d.id); if (!t) return;
+  try {
+    if (d.th) return openTask(t);
+    if (d.edit) return openEdit(t);
+    if (d.rev) return askReview(t.id, d.rev === "1");
+    if (d.del) { if (!b.classList.contains("warn")) { b.classList.add("warn"); b.textContent = "متأكد؟"; b.style.background = "var(--red)"; b.style.color = "#fff"; return } return await delTask(t.id) }
+    if (d.s) await setStatus(t.id, d.s);
+  } catch (er) { fail("ما انحفظ التعديل", er) }
+}
+// "خلصت، تأكدوا": العامل بيبلّغ (مع صورة إذا بده)، والمشرف بيأكد أو بيرجّعها
+function askReview(id, on) {
+  const t = tasks.find(x => x.id === id); if (!t || t.status !== "doing") return;
+  revTask = { id, on }; $("rform").reset(); $("rprev").innerHTML = "";
+  $("rh").textContent = on ? "✋ خلصت؟" : "↩️ لسا ما خلصت"; $("rt").textContent = t.title;
+  $("rnl").textContent = on ? "ملاحظة (اختياري)" : "شو الناقص؟ (اختياري)"; $("rclip").hidden = !perm("files");
+  $("rsave").textContent = on ? "ابعت للتأكيد" : "رجّعها"; $("rsave").disabled = false; $("rdlg").classList.add("on");
+}
+$("rclip").onclick = () => $("rfile").click();
+$("rfile").onchange = () => { const f = $("rfile").files[0]; $("rprev").innerHTML = f ? `<img src="${URL.createObjectURL(f)}" alt=""> 📷 الصورة جاهزة` : "" };
+$("rcancel").onclick = () => $("rdlg").classList.remove("on");
+$("rform").onsubmit = async e => {
+  e.preventDefault(); const t = tasks.find(x => x.id === revTask?.id), on = revTask?.on; if (!t || t.status !== "doing") return $("rdlg").classList.remove("on");
+  const f = $("rfile").files[0], note = $("rnote").value.trim(); $("rsave").disabled = true;
+  try {
+    const data = f ? await compress(f) : "", b = writeBatch(fs), key = keyOf(t);
+    b.update(dc("tasks", t.id), on ? { reviewBy: me.name, reviewUid: me.uid, reviewAt: Date.now() } : { reviewBy: "", reviewUid: "", reviewAt: 0 });
+    put(b, { ...newMsg(t.dept, (on ? "✋ خلصت، تأكدوا" : "↩️ لسا ما خلصت") + (note ? ": " + note : "")), parent: key, ...ttlOf(key) }, data);
+    logOp(b, on ? "review" : "unreview", { title: t.title, ch: t.dept, task: t.id });
+    $("rdlg").classList.remove("on"); b.commit().catch(er => fail("ما انحفظ", er));
+  } catch (er) { $("rprev").textContent = "ما زبطت الصورة: " + (er.message || er); $("rsave").disabled = false }
+};
+$("dclose").onclick = () => $("ddlg").classList.remove("on");
+$("dmine").onclick = () => { $("ddlg").classList.remove("on"); showMine() };
+$("daylist").onclick = e => { const b = e.target.closest("[data-open]"), t = b && tasks.find(x => x.id === b.dataset.open); if (t) { $("ddlg").classList.remove("on"); openTask(t) } };
 $("q").oninput = drawSearch;
-$("results").onclick = e => { const b = e.target.closest(".res"); if (!b) return; if (b.dataset.go) goMsg(b.dataset.go); else show("tasks") };
+$("results").onclick = e => {
+  if (e.target.id === "deeper") { subAllDone(); CH.forEach(([k]) => { chLimit[k] = (chLimit[k] || PAGE_BG) + 100; firstLoad[k] = false; subMsgs(k) }); return }
+  const b = e.target.closest(".res"); if (!b) return; if (b.dataset.go) return goMsg(b.dataset.go);
+  const t = tasks.find(x => x.id === b.dataset.task); if (t) openTask(t);
+};
 
 /* ================= الملف الشخصي ================= */
 $("me").onclick = () => {
@@ -581,7 +812,7 @@ $("me").onclick = () => {
   $("pdlg").classList.add("on");
 };
 $("pclose").onclick = () => $("pdlg").classList.remove("on");
-$("logout").onclick = async () => { $("pdlg").classList.remove("on"); await signOut(auth) };
+$("logout").onclick = async () => { $("pdlg").classList.remove("on"); window.caches?.delete(IMGS).catch(() => { }); await signOut(auth) };
 $("notif").onclick = async () => { try { const p = await Notification.requestPermission(); $("pderr").textContent = p === "granted" ? "✓ تفعّلت التنبيهات" : "ما انسمح بالتنبيهات من إعدادات المتصفح"; $("notif").hidden = p === "granted" } catch { } };
 $("pform").onsubmit = async e => {
   e.preventDefault(); $("pderr").textContent = "";
