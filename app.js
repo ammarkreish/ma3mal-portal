@@ -1,14 +1,17 @@
-// بورتال تنظيم العمل بالمعمل
+// تطبيق تنظيم العمل بالمعمل
 // كل البيانات على Firebase (Auth + Firestore). ما في أي اتصال بـ Claude.
 import { firebaseConfig, APP_NAME, USER_DOMAIN } from "./firebase-config.js";
 import {
   initializeApp, deleteApp,
-  getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged,
-  updatePassword, EmailAuthProvider, reauthenticateWithCredential, connectAuthEmulator, setPersistence,
+  initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged,
+  updatePassword, EmailAuthProvider, reauthenticateWithCredential, connectAuthEmulator,
   inMemoryPersistence,
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
-  doc, collection, collectionGroup, getDoc, getDocs, setDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, query, where, orderBy, limit, deleteField, serverTimestamp
-} from "./vendor/firebase.js";
+  doc, collection, collectionGroup, getDoc, getDocs, getDocsFromServer, setDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, query, where, orderBy, limit, deleteField, serverTimestamp
+} from "./lib.js";
+
+// رقم النسخة: لازم يكون نفسه هون وبأول index.html وبأول app.css، حتى ما تشتغل ملفات من نسختين مع بعض
+const VER = "8";
 
 /* ================= إعداد ================= */
 const $ = i => document.getElementById(i);
@@ -27,17 +30,33 @@ $("appname").textContent = APP_NAME;
 document.title = "تنظيم العمل · " + APP_NAME;
 
 if (notConfigured && !useEmu) {
-  gate("box", `<h2>البورتال لسا مش مربوط بـ Firebase</h2><p>افتح ملف <b>firebase-config.js</b> وحط إعدادات مشروع Firebase تبعك. الخطوات كاملة بملف README.md.</p>`);
+  gate("box", `<h2>التطبيق لسا مش مربوط بـ Firebase</h2><p>افتح ملف <b>firebase-config.js</b> وحط إعدادات مشروع Firebase تبعك. الخطوات كاملة بملف README.md.</p>`);
   throw new Error("firebase-config.js not filled");
 }
 
 const app = initializeApp(cfgFb);
-const auth = getAuth(app);
+// initializeAuth بدل getAuth: getAuth بتحمّل على الموبايل نافذة "الدخول بجوجل" عند كل فتح، ونحنا ما منستعملها
+const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
+// إذا هالجهاز فاتح التطبيق من قبل، ما منستنى السيرفر حتى نعرض اللي محفوظ عليه. الصلاحيات بتنفحص من السيرفر مع كل قراءة وكل كتابة بكل الأحوال
+const netFetch = window.fetch;
+if (ls.get("boot", null)) window.fetch = (u, o) => /identitytoolkit|securetoken/.test(u?.url || u) ? Promise.reject(new TypeError("later")) : netFetch(u, o);
 let fs;
 try { fs = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }) }
 catch { fs = initializeFirestore(app, {}) }
 if (useEmu) { connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true }); connectFirestoreEmulator(fs, "127.0.0.1", 8080) }
-if ("serviceWorker" in navigator && !isLocal) navigator.serviceWorker.register("sw.js").catch(() => { });
+// النسخة المحفوظة بتفتح فوراً، والخدمة بتخبرنا إذا نزلت نسخة أحدث من وراها
+let askVer = false;
+if ("serviceWorker" in navigator) {
+  if (!isLocal) navigator.serviceWorker.register("sw.js").catch(() => { });
+  navigator.serviceWorker.addEventListener("message", e => {
+    const t = e.data?.t; if (t === "new") $("upd").hidden = false;
+    if (askVer) { askVer = false; $("vert").textContent = { new: "✓ نزلت نسخة جديدة. اكبس الشريط فوق حتى تفتحها.", mix: "الملفات الجديدة لسا مش كاملة. إذا إنت اللي رفعتها، تأكد إنك رفعت كل ملفات التحديث.", net: "ما قدرت أوصل للسيرفر. جرّب بعد شوي." }[t] || "✓ عندك آخر نسخة." }
+  });
+}
+$("upd").onclick = () => location.reload();
+let verAt = Date.now();
+const askSw = () => { verAt = Date.now(); navigator.serviceWorker?.controller?.postMessage("check") };
+document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - verAt > 18e5) askSw() });
 
 const DEF = {
   channels: [
@@ -120,32 +139,48 @@ function gate(which, html) {
 }
 
 /* ================= الدخول ================= */
+// الحساب ومعامله. إذا الجواب إجا من الجهاز لأنه ما في نت، ما منعتبر الحساب محذوف
+async function loadAcc(id) {
+  const off = () => { throw new Error("offline") }, s = await getDoc(doc(fs, "users", id));
+  if (!s.exists()) { if (s.metadata.fromCache) off(); return { err: "حسابك مش موجود بالتطبيق. احكي مع المدير." } }
+  // المعامل اللي الشخص عضو فيها
+  const ms = await getDocs(query(collectionGroup(fs, "members"), where("uid", "==", id)));
+  const mine = ms.docs.map(d => ({ fid: d.ref.parent.parent.id, ...d.data() })).filter(m => m.active);
+  if (!mine.length) { if (ms.metadata.fromCache) off(); return { err: "حسابك موقوف أو مش مضاف لأي معمل. احكي مع المدير." } }
+  const l = await Promise.all(mine.map(async m => ({ id: m.fid, name: (await getDoc(doc(fs, "factories", m.fid))).data()?.name || "معمل" })));
+  return { owner: s.data().owner === true, mine, facs: l.sort((a, b) => a.name.localeCompare(b.name, "ar")), cached: ms.metadata.fromCache };
+}
+let memb = [];
+const saveBoot = () => { if (me) ls.set("boot", { u: me.uid, owner, facs, mine: memb }) };
+function enter(id, a) {
+  owner = a.owner; facs = a.facs; memb = a.mine;
+  const want = ls.get("fac_" + id, "");
+  FID = facs.some(f => f.id === want) ? want : facs[0].id;
+  me = { uid: id, ...memb.find(x => x.fid === FID) };
+  drawFacs(); saveBoot();
+  seen = ls.get("seen_" + FID + "_" + id, {});
+  ch = ls.get("ch_" + FID + "_" + id, "general");
+  $("gate").classList.remove("on");
+  $("me").textContent = me.name;
+  start();
+}
 onAuthStateChanged(auth, async u => {
+  window.fetch = netFetch;
   if (settingUp) return;
   stopAll();
-  if (!u) { me = null; await showLogin(); return }
-  status("جاري التحميل…");
+  if (!u) { me = null; ls.set("boot", null); await showLogin(); return }
+  // فتح سريع: من آخر مرة انفتح فيها على هالجهاز، والتأكيد من السيرفر بيجي من وراه
+  const b = ls.get("boot", null), fast = b?.u === u.uid && b.facs?.length > 0 && b.facs.every(f => b.mine?.some(m => m.fid === f.id && m.active));
+  if (fast) enter(u.uid, b); else status("جاري التحميل…");
   try {
-    const s = await getDoc(doc(fs, "users", u.uid));
-    if (!s.exists()) { await signOut(auth); $("lerr").textContent = "حسابك مش موجود بالبورتال. احكي مع المدير."; return }
-    owner = s.data().owner === true;
-    // المعامل اللي الشخص عضو فيها
-    const ms = await getDocs(query(collectionGroup(fs, "members"), where("uid", "==", u.uid)));
-    const mine = ms.docs.map(d => ({ fid: d.ref.parent.parent.id, ...d.data() })).filter(m => m.active);
-    if (!mine.length) { await signOut(auth); $("lerr").textContent = "حسابك موقوف أو مش مضاف لأي معمل. احكي مع المدير."; return }
-    facs = await Promise.all(mine.map(async m => ({ id: m.fid, name: (await getDoc(doc(fs, "factories", m.fid))).data()?.name || "معمل" })));
-    facs.sort((a, b) => a.name.localeCompare(b.name, "ar"));
-    const want = ls.get("fac_" + u.uid, "");
-    FID = facs.some(f => f.id === want) ? want : facs[0].id;
-    const m = mine.find(x => x.fid === FID);
-    me = { uid: u.uid, ...m };
+    const a = await loadAcc(u.uid); if (auth.currentUser?.uid !== u.uid) return;
+    if (a.err) { await signOut(auth); $("lerr").textContent = a.err; return }
+    if (!fast) return enter(u.uid, a);
+    if (a.cached) return;
+    owner = a.owner; facs = a.facs; memb = a.mine; saveBoot();
+    if (!facs.some(f => f.id === FID)) return location.reload();
     drawFacs();
-    seen = ls.get("seen_" + FID + "_" + u.uid, {});
-    ch = ls.get("ch_" + FID + "_" + u.uid, "general");
-    $("gate").classList.remove("on");
-    $("me").textContent = me.name;
-    start();
-  } catch (e) { await showLogin(); fail("ما قدرت أحمّل حسابك", e) }
+  } catch (e) { if (!fast) { await showLogin(); fail("ما قدرت أحمّل حسابك", e) } }
 });
 
 async function showLogin() {
@@ -194,9 +229,11 @@ const count = s => { if (useEmu && !s.metadata.fromCache) window.__reads = (wind
 function start() {
   status("");
   unsubs.push(onSnapshot(dc("members", me.uid), s => {
+    if (!s.exists() && s.metadata.fromCache) return;
     if (!s.exists() || !s.data().active) { $("lerr").textContent = "حسابك موقوف أو انحذف. احكي مع المدير."; signOut(auth); return }
     const d = s.data();
     me = { uid: me.uid, ...d }; $("me").textContent = me.name;
+    memb = memb.map(m => m.fid === FID ? { fid: FID, ...d } : m); saveBoot();
     applyCfg(); // الدور أو الصلاحيات ممكن يكونوا تغيروا
   }, () => signOut(auth)));
   unsubs.push(onSnapshot(dc("config", "main"), s => {
@@ -221,7 +258,7 @@ function syncChannelSubs() {
   for (const k of Object.keys(chanSubs)) if (!want.has(k)) { Object.values(chanSubs[k]).forEach(f => f()); delete chanSubs[k]; delete msgsBy[k]; delete tasksBy[k]; delete openReady[k] }
   for (const k of want) if (!chanSubs[k]) { chanSubs[k] = {}; tasksBy[k] = { open: [], done: [] }; subMsgs(k); subOpen(k) }
   if (ch) subDone(ch);
-  if ($("tasks").classList.contains("on")) subAllDone();
+  if ($("tasks").classList.contains("on") || $("today").classList.contains("on")) subAllDone();
   rebuild(); rebuildTasks();
 }
 function subMsgs(k) {
@@ -269,7 +306,7 @@ function onReady() {
     started = true;
     // العامل بيفتح لوحة المهام على مهامه إذا عنده مهام
     if (lvl() === 1 && myOpen().length) { $("fwho").value = "me"; drawTasks() }
-    dayPop();
+    if (!tourPop()) dayPop();
   }
   checkMine();
 }
@@ -288,6 +325,36 @@ function checkMine() {
   const title = one ? `📌 مهمة جديدة إلك من ${one.editBy || one.by || ""}` : `📌 عندك ${tell.length} مهام جديدة`, body = one ? one.title + (one.due ? " · ⏰ " + one.due : "") : tell.map(t => t.title).join("، ");
   toast(title, body, () => one ? openTask(one) : showMine()); sysNote(title, body, "task");
 }
+/* ---------- أول مرة على هالجهاز، وحجم الكتابة ---------- */
+const SIZES = [[1, "عادي"], [1.15, "كبير"], [1.3, "أكبر"]];
+const sizeHtml = () => `<div class="szb" role="group" aria-label="حجم الكتابة">${SIZES.map(([z, l]) => `<button type="button" data-z="${z}" aria-pressed="${ls.get("fz", 1) === z}" style="font-size:${Math.round(15 * z)}px">${l}</button>`).join("")}</div>`;
+const drawSize = () => { $("szp").innerHTML = sizeHtml(); if ($("tourd").classList.contains("on")) drawTour() };
+document.addEventListener("click", e => { const b = e.target.closest(".szb [data-z]"); if (!b) return; ls.set("fz", +b.dataset.z); document.documentElement.style.setProperty("--z", b.dataset.z); drawSize() });
+let inst = null;
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); inst = e; if ($("tourd").classList.contains("on")) drawTour() });
+addEventListener("appinstalled", () => { inst = null; if ($("tourd").classList.contains("on")) drawTour() });
+function drawTour() {
+  const ua = navigator.userAgent, ios = /iP(hone|ad|od)/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1), phone = ios || /Android/.test(ua), home = matchMedia("(display-mode:standalone)").matches || navigator.standalone === true;
+  const N = "Notification" in window ? Notification.permission : "", step = (n, t, h, ok) => `<div class="tst${ok ? " ok" : ""}"><i>${ok ? "✓" : n}</i><div><b>${t}</b>${h}</div></div>`;
+  $("tourh").textContent = `👋 أهلاً ${me.name}`;
+  $("tourb").innerHTML = step(1, "حط التطبيق على شاشة تلفونك", home ? `<p>تمام، صار عندك متل أي تطبيق.</p>` : inst ? `<button type="button" class="btn" data-t="inst">📲 ضيف التطبيق</button>` : ios ? `<p>افتحه من متصفح Safari، اكبس زر المشاركة (مربع فيه سهم لفوق)، وبعدين "إضافة إلى الشاشة الرئيسية". بعدها افتحه من الأيقونة، وإذا طلب منك ادخل اسمك وكلمة السر مرة تانية.</p>` : phone ? `<p>من النقط التلاتة ⋮ فوق، اختار "إضافة إلى الشاشة الرئيسية" أو "تثبيت التطبيق".</p>` : `<p>إنت هلأ على كمبيوتر. افتح نفس الرابط من تلفونك وضيفه على شاشته.</p>`, home) +
+    step(2, "اسمح بالتنبيهات", N === "granted" ? `<p>مسموحة. بيوصلك تنبيه طول ما التطبيق مفتوح، حتى لو عم تستعمل شي تاني.</p>` : N === "denied" ? `<p>التنبيهات مسكّرة لهالتطبيق. فيك تفتحها من إعدادات المتصفح.</p>` : N ? `<button type="button" class="btn" data-t="notif">🔔 اسمح بالتنبيهات</button>` : `<p>بتطلعلك بعد ما تضيف التطبيق على الشاشة وتفتحه من الأيقونة.</p>`, N === "granted") +
+    step(3, "هون شغلك", `<ul>${isSup() ? `<li><b>🗓 الحضور:</b> اكبس "الكل حاضر"، وبعدين غيّر بس اللي ما إجا.</li>` : ""}${lvl() >= 3 ? `<li><b>🏭 اليوم:</b> كل شي مهم بالمعمل بشاشة وحدة.</li>` : ""}<li><b>المهام:</b> اكبس "← قيد العمل" لما تبلّش، و${canDone() ? `"← منجزة"` : `"✋ خلصت"`} لما تخلص.</li><li><b>المحادثات:</b> اكتب، أو ابعت صورة 📎 أو صوت 🎤.</li></ul>`) +
+    step(4, "حجم الكتابة", sizeHtml() + `<p>فيك تغيّره بأي وقت من اسمك فوق.</p>`);
+}
+const tourKey = () => "tour_" + me.uid;
+function tourOpen() { drawTour(); $("tourd").classList.add("on"); $("tourd").querySelector("form").scrollTop = 0 }
+function tourPop() {
+  if (!me || isGate() || ls.get(tourKey(), 0)) return false;
+  if (!document.hidden && !document.querySelector(".dlg.on") && !document.activeElement?.value) tourOpen();
+  return true;
+}
+$("tourx").onclick = () => { ls.set(tourKey(), 1); $("tourd").classList.remove("on"); if (started) setTimeout(dayPop, 400) };
+$("tourb").onclick = async e => {
+  const t = e.target.closest("[data-t]")?.dataset.t; if (!t) return;
+  try { if (t === "inst" && inst) { const p = inst; inst = null; await p.prompt() } if (t === "notif") await Notification.requestPermission() } catch { }
+  drawTour();
+};
 function showMine() { show("tasks"); $("fwho").value = "me"; drawTasks() }
 // "اليوم عندك": مرة وحدة باليوم، وبس إذا في شي مستعجل
 function dayPop() {
@@ -326,7 +393,7 @@ $("fform").onsubmit = async e => {
   e.preventDefault(); const n = $("fname").value.trim(); if (!n) return;
   const f = "f" + uid(), b = writeBatch(fs);
   newFactoryOps(b, f, n, { uid: me.uid, name: me.name, username: me.username });
-  try { await b.commit(); ls.set("fac_" + me.uid, f); location.reload() } catch (er) { $("ferr").textContent = "ما انعمل: " + (er.message || er) }
+  try { await b.commit(); ls.set("fac_" + me.uid, f); ls.set("boot", null); location.reload() } catch (er) { $("ferr").textContent = "ما انعمل: " + (er.message || er) }
 };
 const ACT = { status: "غيّر حالة", done: "✅ علّم تم", reopen: "↩️ رجّع مهمة", del_task: "🗑 حذف مهمة", restore: "♻️ استرجع مهمة", del_msg: "🗑 حذف رسالة", new_task: "📌 مهمة جديدة", edit_task: "✏️ عدّل مهمة", review: "✋ بلّغ إنه خلّص", unreview: "↩️ قال لسا ما خلصت", mach: "🏭 غيّر حالة ماكينة", shift: "🔄 سلّم وردية", shift_edit: "✏️ عدّل تسليم وردية", shift_recv: "✋ استلم وردية", staff_add: "👥 ضاف موظف", staff_edit: "👥 عدّل موظف", staff_del: "👥 حذف موظف", leave_new: "🌴 طلب إجازة", leave_ok: "🌴 وافق على إجازة", leave_no: "🌴 رفض إجازة", leave_x: "🌴 ألغى إجازة", staff_time: "🕗 عدّل وقت دوام", att_edit: "🗓 عدّل حضور يوم مضى", hr_cfg: "⚙️ عدّل إعدادات الموارد البشرية", member_add: "👤 ضاف شخص", member_edit: "⚙️ عدّل صلاحيات", member_off: "⏸ وقّف/فعّل شخص", member_del: "🗑 شال شخص" };
 function drawLog() {
@@ -376,7 +443,7 @@ function toast(title, body, go) {
 // حالة النت: اللي بينكتب بدون نت بينحفظ على الجهاز وبينبعت لحاله
 const net = () => { $("off").hidden = navigator.onLine };
 addEventListener("online", net); addEventListener("offline", net); net();
-document.addEventListener("visibilitychange", () => { if (!document.hidden && me) { markSeen(); drawCh(); if (started) dayPop() } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && me) { markSeen(); drawCh(); if (started && !tourPop()) dayPop() } });
 
 /* ================= الإعدادات والأقسام ================= */
 function visMap(chs) { const v = {}; chs.forEach(c => v[c.id] = c.vis || 1); return v }
@@ -635,7 +702,7 @@ let staff = [], priv = {}, att = {}, lvNew = [], lvYear = [], lvMine = [], pins 
 const hrSubs = {}, hrOk = {};
 const hrCan = k => perm(k);
 const hrCfg = () => { const h = cfg.hr || {}; return { off: Array.isArray(h.off) ? h.off : [5], l1: h.l1 ?? 14, l2: h.l2 ?? 21, l3: h.l3 ?? 30, sh: h.sh?.length ? h.sh : SHD, gr: h.gr ?? 10, hol: h.hol || [], ph: h.ph !== false } };
-function hrOff() { Object.keys(hrSubs).forEach(k => { hrSubs[k].off(); delete hrSubs[k]; delete hrOk[k] }); staff = []; priv = {}; att = {}; lvNew = []; lvYear = []; lvMine = []; pins = {}; myP = []; mySt = null; mineAsked = false; hrSeg = hrDay = ""; attView = "day"; hrLeft = false; supBack = 0; supGrp = null; noteFor = "" }
+function hrOff() { Object.keys(hrSubs).forEach(k => { hrSubs[k].off(); delete hrSubs[k]; delete hrOk[k] }); staff = []; priv = {}; att = {}; lvNew = []; lvYear = []; lvMine = []; pins = {}; myP = []; mySt = null; mineAsked = false; hrSeg = hrDay = ""; attView = "day"; hrLeft = false; supBack = 0; supGrp = null; noteFor = ""; tatt = {}; todMore.clear() }
 // شاشة الباب اختيارية: طالما ما في حساب إلها، ما منعرض أي شي بيخصها
 const gateOn = () => Object.values(users).some(u => u.active && u.role < 3 && u.perms?.gate === true);
 // اشتراك واحد لكل نوع. إذا تغيّر المفتاح (شهر أو سنة) منبدّله
@@ -693,7 +760,7 @@ function subMine() {
 const hrSegs = () => [hrCan("hr") && ["main", "📊 الرئيسية"], hrCan("hr") && ["att", "🗓 الدوام"], hrCan("hr") && ["staff", "👥 الموظفين"], hrCan("hr") && ["leave", "🌴 الإجازات"], mySt && ["my", gateOn() ? "🙋 دوامي" : "🌴 إجازاتي"]].filter(Boolean);
 let hrForce = false;
 function drawHr() {
-  if (!me) return; drawAtt(); const segs = hrSegs(), only = segs.length === 1 && segs[0][0] === "my"; $("hrtab").hidden = !segs.length;
+  if (!me) return; drawAtt(); drawToday(); const segs = hrSegs(), only = segs.length === 1 && segs[0][0] === "my"; $("hrtab").hidden = !segs.length;
   const own = gateOn() ? "دوامي" : "إجازاتي"; $("hrlg").textContent = only ? own : "الموارد البشرية"; $("hrsm").textContent = only ? own : "الموظفين"; $("hrn").innerHTML = lvNew.length ? `<span class="dot">${lvNew.length}</span>` : "";
   const on = $("hr").classList.contains("on"); if (!segs.length) { ["stdlg", "lvdlg", "tmdlg"].forEach(i => $(i).classList.remove("on")); if (on) show("chats"); return } if (!on) return;
   if (!segs.some(s => s[0] === hrSeg)) hrSeg = segs[0][0];
@@ -757,7 +824,7 @@ function attBtns(x, D, ks) {
 // ملاحظات المشرف: على اليوم كله (s فاضي) أو على موظف. الصوت بمستند لحاله بنفس المجموعة (note_…)، فما بيقدر يقراه غير اللي إله علاقة بالحضور
 const notesOf = (D, sid) => Object.entries(D?.nt || {}).map(([id, n]) => ({ id, ...n })).filter(n => sid === undefined || (n.s || "") === sid).sort((a, b) => a.at - b.at);
 const noteTxt = n => n.x || "🎤 ملاحظة صوتية";
-const notesHtml = l => l.length ? `<div class="nts">${l.map(n => `<div class="nt"><div>${n.x ? `<p>${esc(n.x)}</p>` : ""}${n.f ? fileHtml({ fileId: n.f, vs: n.v || 1 }) : ""}<small>📝 ${esc(n.by)} ${hm(n.at)}</small></div>${n.uid === me.uid || perm("hr") ? `<button type="button" data-nx="${esc(n.id)}" aria-label="حذف الملاحظة">🗑</button>` : ""}</div>`).join("")}</div>` : "";
+const notesHtml = (l, ro) => l.length ? `<div class="nts">${l.map(n => `<div class="nt"><div>${n.x ? `<p>${esc(n.x)}</p>` : ""}${n.f ? fileHtml({ fileId: n.f, vs: n.v || 1 }) : ""}<small>📝 ${esc(n.by)} ${hm(n.at)}</small></div>${!ro && (n.uid === me.uid || perm("hr")) ? `<button type="button" data-nx="${esc(n.id)}" aria-label="حذف الملاحظة">🗑</button>` : ""}</div>`).join("")}</div>` : "";
 // الملاحظات العامة، ومعها ملاحظات أي موظف مش ظاهر بالقائمة
 const dayNotes = (D, l) => { const n = notesOf(D).filter(x => !x.s || !l.some(e => e.id === x.s)).map(x => x.s ? { ...x, x: `${stName(x.s) || "موظف"}: ${x.x || ""}` } : x); return n.length ? `<h3 class="ph">📝 ملاحظات اليوم</h3>${notesHtml(n)}` : "" };
 function noteDel(b, day) { const n = notesOf(att[day]).find(x => x.id === b.dataset.nx); if (n && twoTap(b, "حذف؟")) saveAtt(day, { nt: { [n.id]: deleteField() } }, { title: `${n.s ? stName(n.s) + " " : ""}${day}`, to: `حذف ملاحظة ${n.by}: ${noteTxt(n)}`.slice(0, 300) }) }
@@ -1002,17 +1069,21 @@ $("stform").onsubmit = e => {
 $("stoff").onclick = e => { const x = staff.find(s => s.id === stId); if (!x) return; if (x.on === false) return staffSave({ on: true, left: "" }, "رجع عالعمل"); if (twoTap(e.target, "متأكد إنه ترك العمل؟")) staffSave({ on: false, left: today() }, "ترك العمل") };
 $("stdel").onclick = e => { const x = staff.find(s => s.id === stId); if (!x || !twoTap(e.target, "متأكد؟ بينحذف نهائي")) return; const w = writeBatch(fs); w.delete(dc("staff", x.id)); w.delete(dc("staffp", x.id)); w.delete(dc("pins", x.id)); logOp(w, "staff_del", { title: x.name }); $("stdlg").classList.remove("on"); w.commit().catch(er => fail("ما انحذف الموظف", er)) };
 /* ---------- ملف إكسل ---------- */
-// ملف xlsx بسيط بدون مكتبات: مجلد zip بدون ضغط، وورقة وحدة من اليمين لليسار
-function xlsx(name, rows) {
-  const X = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ""), A = i => (i > 25 ? String.fromCharCode(64 + Math.floor(i / 26)) : "") + String.fromCharCode(65 + i % 26), H = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`, N = "http://schemas.openxmlformats.org/", R = N + "officeDocument/2006/relationships", W = rows[0].map((_, i) => Math.min(40, 4 + Math.max(...rows.map(r => String(r[i] ?? "").length))));
+// ملف xlsx بسيط بدون مكتبات: مجلد zip بدون ضغط، وأوراق من اليمين لليسار. sheets = [[الاسم، الأسطر]]
+const xlsx = (name, rows) => xlsxAll([[name, rows]]);
+function xlsxAll(sheets) {
+  const X = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, ""), A = i => (i > 25 ? String.fromCharCode(64 + Math.floor(i / 26)) : "") + String.fromCharCode(65 + i % 26), H = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`, N = "http://schemas.openxmlformats.org/", R = N + "officeDocument/2006/relationships";
   const F = {
-    "[Content_Types].xml": `${H}<Types xmlns="${N}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
+    "[Content_Types].xml": `${H}<Types xmlns="${N}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`,
     "_rels/.rels": `${H}<Relationships xmlns="${N}package/2006/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
-    "xl/workbook.xml": `${H}<workbook xmlns="${N}spreadsheetml/2006/main" xmlns:r="${R}"><sheets><sheet name="${X(name).slice(0, 31)}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
-    "xl/_rels/workbook.xml.rels": `${H}<Relationships xmlns="${N}package/2006/relationships"><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
-    "xl/worksheets/sheet1.xml": `${H}<worksheet xmlns="${N}spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"/></sheetViews><cols>${W.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${rows.map((r, y) => `<row r="${y + 1}">${r.map((v, i) => typeof v === "number" ? `<c r="${A(i)}${y + 1}"><v>${v}</v></c>` : `<c r="${A(i)}${y + 1}" t="inlineStr"><is><t xml:space="preserve">${X(v ?? "")}</t></is></c>`).join("")}</row>`).join("")}</sheetData></worksheet>`
+    "xl/workbook.xml": `${H}<workbook xmlns="${N}spreadsheetml/2006/main" xmlns:r="${R}"><sheets>${sheets.map(([n], i) => `<sheet name="${X(n).slice(0, 31)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`,
+    "xl/_rels/workbook.xml.rels": `${H}<Relationships xmlns="${N}package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${R}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}</Relationships>`
   };
-  const crc = b => { let c = -1; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c >>> 1 ^ (c & 1 ? 0xEDB88320 : 0) } return (c ^ -1) >>> 0 }, T = new TextEncoder(), out = [], dir = []; let off = 0;
+  sheets.forEach(([, rows], k) => {
+    const W = rows[0].map((_, i) => Math.min(40, 4 + rows.reduce((m, r) => Math.max(m, String(r[i] ?? "").length), 0)));
+    F[`xl/worksheets/sheet${k + 1}.xml`] = `${H}<worksheet xmlns="${N}spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"${k ? "" : ` tabSelected="1"`}/></sheetViews><cols>${W.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${rows.map((r, y) => `<row r="${y + 1}">${r.map((v, i) => typeof v === "number" ? `<c r="${A(i)}${y + 1}"><v>${v}</v></c>` : `<c r="${A(i)}${y + 1}" t="inlineStr"><is><t xml:space="preserve">${X(v ?? "")}</t></is></c>`).join("")}</row>`).join("")}</sheetData></worksheet>`;
+  });
+  const TB = Array.from({ length: 256 }, (_, c) => { for (let k = 0; k < 8; k++) c = c >>> 1 ^ (c & 1 ? 0xEDB88320 : 0); return c }), crc = b => { let c = -1; for (const x of b) c = c >>> 8 ^ TB[(c ^ x) & 255]; return (c ^ -1) >>> 0 }, T = new TextEncoder(), out = [], dir = []; let off = 0;
   const le = (...p) => { const a = []; p.forEach(([n, s]) => { for (let i = 0; i < s; i++) a.push(n >>> 8 * i & 255) }); return new Uint8Array(a) };
   for (const [n, s] of Object.entries(F)) { const nb = T.encode(n), d = T.encode(s), c = crc(d), h = [[20, 2], [0x800, 2], [0, 2], [0, 2], [0x5A21, 2], [c, 4], [d.length, 4], [d.length, 4], [nb.length, 2], [0, 2]]; const l = le([0x04034b50, 4], ...h); out.push(l, nb, d); dir.push(le([0x02014b50, 4], [20, 2], ...h, [0, 2], [0, 2], [0, 2], [0, 4], [off, 4]), nb); off += l.length + nb.length + d.length }
   const ds = dir.reduce((s, x) => s + x.length, 0), n = dir.length / 2; return new Blob([...out, ...dir, le([0x06054b50, 4], [0, 2], [0, 2], [n, 2], [n, 2], [ds, 4], [off, 4], [0, 2])], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -1026,6 +1097,45 @@ function hrExport() {
   const mo = hrDay.slice(0, 7), [l] = monRows(), N = (a, b) => b ? Math.round(1000 * a / b) / 10 : "", row = (n, g, j, c) => [n, g, j, N(c.P, expc(c)), N(c.A, expc(c)), N(c.E, expc(c)), N(c.U, expc(c)), N(c.V, expc(c)), c.p + c.l, c.l, c.a, c.e, c.u, c.v, Math.round(c.w / 36e4) / 10, Math.round(c.lm / 6e4)];
   return giveFile(xlsx("دوام " + mo, [["الموظف", "القسم", "الوظيفة", "نسبة الدوام %", "نسبة الغياب %", "غياب مبرر %", "غياب غير مبرر %", "نسبة الإجازات %", "أيام الحضور", "منها تأخير", "أيام الغياب", "منها مبرر", "منها غير مبرر", "إجازة", "ساعات الشغل", "دقايق تأخير وخروج بكير"], ...l.map(x => row(x.name, x.grp || "", x.job || "", x.c)), row("المجموع", "", "", addC(l.map(x => x.c)))]), `دوام-${mo}.xlsx`);
 }
+/* ---------- نسخة إكسل كاملة (للمدير) ---------- */
+// بتنقرا من السيرفر مرة وحدة لما ينكبس الزر. الصور والتسجيلات ما بتدخل بالملف
+const XMAX = 10000;
+let xfile = null;
+async function backup(months) {
+  const td = today(), n0 = dOf(td), from = months ? iso(new Date(n0.getFullYear(), n0.getMonth() - months + 1, 1, 12)) : "", t0 = from ? new Date(+from.slice(0, 4), from.slice(5, 7) - 1, 1).getTime() : 0;
+  const all = (c, ...q) => getDocsFromServer(query(col(c), ...q)).then(s => { count(s); return s.docs.map(d => ({ id: d.id, ...d.data() })) }), soft = p => p.catch(e => { if (/permission/i.test(e.code || "")) return null; throw e });
+  const recent = c => all(c, where("at", ">=", t0), orderBy("at", "desc"), limit(XMAX));
+  const [T0, M, S0, P0, A0, L0] = await Promise.all([recent("tasks"), recent("messages"), soft(all("staff")), soft(all("staffp")), soft(all("attend", where("day", ">=", from || "2000"), where("day", "<", "a"), orderBy("day"), limit(XMAX))), soft(all("leaves"))]);
+  // المهام المفتوحة بتدخل كلها، حتى لو انعملت قبل المدة المختارة
+  const T = [...T0, ...tasks.filter(t => (t.status === "todo" || t.status === "doing") && !T0.some(x => x.id === t.id))];
+  const dt = ms => ms ? iso(new Date(ms)) + " " + hm(ms) : "", stt = t => t.status === "deleted" ? "محذوفة" : isLater(t) ? "مجدولة" : t.status === "doing" && t.reviewAt ? "بانتظار التأكيد" : words(t.dept)[SI[t.status]] || "", mx = new Map(M.map(m => [m.id, m])), tx = new Map(T.map(t => [t.id, t]));
+  const S = S0 || [], priv = Object.fromEntries((P0 || []).map(x => [x.id, x])), A1 = A0 || [], L = (L0 || []).filter(v => !from || v.to >= from), sn = id => S.find(x => x.id === id), K = q => isAbs(q) ? "غايب" : ATT[q]?.[1] || "";
+  const sheets = [
+    ["المهام", [["المهمة", "القسم", "الحالة", "الأولوية", "المسؤول", "آخر موعد", "بتظهر بتاريخ", "التكرار", "طلبها", "تاريخ الطلب", "بلّش فيها", "وقت البداية", "أنهاها", "وقت الإنهاء", "حذفها"], ...T.map(t => [t.title, chName(t.dept), stt(t), PR[t.prio] || "", t.who || "", t.due || "", t.showAt || "", REP[t.rep] || "", t.by || "", dt(t.at), t.startBy || "", dt(t.startAt), t.doneBy || "", dt(t.doneAt), t.deletedBy || ""])]],
+    ["الرسائل", [["الوقت", "القسم", "مين كتب", "الرسالة", "رد على"], ...M.map(m => [dt(m.at), chName(m.ch), m.who, m.deleted ? "محذوفة" : label(m), !m.parent ? "" : m.parent.startsWith("t_") ? m.ttl || tx.get(m.parent.slice(2))?.title || "مهمة" : (x => !x ? "رسالة أقدم" : x.deleted ? "رسالة محذوفة" : label(x).slice(0, 200))(mx.get(m.parent))])]],
+    ["حسابات التطبيق", [["الاسم", "اليوزر نيم", "الدور", "الحالة"], ...Object.values(users).map(u => [u.name, u.username, RL[u.role] || "", u.active ? "فعّال" : "موقوف"])]]
+  ];
+  if (S0 && P0 && A0 && L0) sheets.splice(2, 0,
+    ["الموظفين", [["الاسم", "الوظيفة", "القسم", "الموبايل", "تاريخ البدء", "نهاية العقد", "ملاحظة", "الحالة"], ...sortSt([...S]).map(x => [x.name, x.job || "", x.grp || "", priv[x.id]?.phone || "", x.start || "", priv[x.id]?.end || "", priv[x.id]?.note || "", x.on === false ? "ترك العمل " + (x.left || "") : "عم يشتغل"])]],
+    ["الدوام", [["التاريخ", "اليوم", "الموظف", "القسم", "الحالة", "الغياب", "السبب", "دخول", "خروج"], ...A1.flatMap(D => Object.entries(D.m || {}).filter(([id, q]) => K(q) && sn(id)).map(([id, q]) => [D.day, WD[dOf(D.day).getDay()], sn(id).name, sn(id).grp || "", K(q), q === "a" ? "ما تحدد" : ABS[q] || "", D.n?.[id] || "", D.t?.[id]?.i ? hm(D.t[id].i) : "", D.t?.[id]?.o ? hm(D.t[id].o) : ""]))]],
+    ["ملاحظات المشرف", [["التاريخ", "الموظف", "الملاحظة", "كتبها"], ...A1.flatMap(D => notesOf(D).map(n => [D.day, n.s ? sn(n.s)?.name || "موظف" : "اليوم كله", noteTxt(n), n.by || ""]))]],
+    ["الإجازات", [["الموظف", "النوع", "من", "لـ", "عدد الأيام", "الحالة", "مين قرر", "ملاحظة"], ...L.sort((a, b) => b.from.localeCompare(a.from)).map(v => [v.name, LV[v.type] || "", v.from, v.to, v.days, (LVS[v.status] || "").replace(/^\S+ (?=.)/, m => /[\u0600-\u06ff]/.test(m) ? m : ""), v.decBy || "", v.note || ""])]]);
+  return { blob: xlsxAll(sheets), txt: `${T.length} مهمة، ${M.length} رسالة${S0 ? `، ${S.length} موظف` : ""}`, cut: [T0, M, A1].some(l => l.length >= XMAX), hr: !!(S0 && P0 && A0 && L0) };
+}
+$("xper").onchange = () => { xfile = null; $("xgo").textContent = "⬇️ جهّز الملف"; $("xst").textContent = "" };
+$("xgo").onclick = async () => {
+  const b = $("xgo"), say = t => $("xst").textContent = t;
+  if (xfile) return giveFile(...xfile);
+  b.disabled = true; say("⏳ عم جهّز الملف. إذا البيانات كتيرة بياخد شوي…");
+  try {
+    const f = FID, x = await backup(+$("xper").value); if (f !== FID || !me) return;
+    const file = [x.blob, `نسخة-${(facs.find(z => z.id === FID)?.name || "المعمل").replace(/[\\/:*?"<>|\s]+/g, "-")}-${today()}.xlsx`];
+    say(`✓ الملف جاهز: ${x.txt}.${x.cut ? " البيانات كتيرة، فنزل أحدث 10,000 سطر من كل نوع." : ""}${x.hr ? "" : " بيانات الموارد البشرية ما نزلت، تأكد إنك نشرت القواعد (Rules)."}`);
+    // عالتلفون الحفظ بيشتغل بس مع كبسة جديدة
+    if (matchMedia("(pointer:coarse)").matches) { xfile = file; b.textContent = "📤 احفظ الملف" } else await giveFile(...file);
+  } catch (e) { console.error("excel", e); say(/unavailable|offline|network/i.test((e.code || "") + e.message) ? "ما في نت. النسخة بدها إنترنت، جرّب بعد شوي." : /permission/i.test(e.code || "") ? "ما عندك صلاحية." : "ما زبط الملف: " + (e.message || e)) }
+  finally { b.disabled = false }
+};
 /* ---------- ربط الموارد بالإدارة ---------- */
 let hrd = false, shd = [];
 const HN = ["l1", "l2", "l3", "gr"];
@@ -1102,6 +1212,50 @@ $("gclock").onclick = () => { gOffTap++; clearTimeout($("gclock").t); $("gclock"
 $("gout").onclick = () => $("logout").click();
 $("gfull").onclick = () => document.documentElement.requestFullscreen?.().catch(() => { });
 
+/* ================= المعمل اليوم ================= */
+// للمدير وهو برا: كل شي مهم بشاشة وحدة. ما إلها بيانات لحالها، بتقرا نفس المهام والحضور
+let tatt = {}; const todMore = new Set();
+const nDays = n => n === 1 ? "يوم" : n === 2 ? "يومين" : n <= 10 ? n + " أيام" : n + " يوم";
+function drawToday() {
+  const mgr = lvl() >= 3, on = $("today").classList.contains("on"); $("todtab").hidden = !mgr; document.querySelector("nav.tabs").classList.toggle("mgr", mgr);
+  if (!on) return; if (!mgr) return show("chats");
+  const td = today(), y = addDays(td, -1), d = dOf(td), d0 = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  hrSub("staff", FID, col("staff"), l => staff = l); hrSub("tday", FID + td, query(col("attend"), where("day", "in", [y, td])), l => tatt = Object.fromEntries(l.map(x => [x.id, x])));
+  // المهام
+  const open = tasks.filter(t => seeDept(t.dept) && (t.status === "todo" || t.status === "doing") && !isLater(t)), rev = open.filter(t => t.status === "doing" && t.reviewAt).sort((a, b) => a.reviewAt - b.reviewAt);
+  const late = open.filter(t => t.due && t.due < td && !rev.includes(t)).sort((a, b) => a.due.localeCompare(b.due)), now = open.filter(t => t.due === td && !rev.includes(t)).sort((a, b) => b.prio - a.prio), none = open.filter(t => !t.whoUid).length;
+  const done = tasks.filter(t => t.status === "done" && t.doneAt >= d0).sort((a, b) => b.doneAt - a.doneAt), full = CH.some(c => done.filter(t => t.dept === c[0]).length >= DONE_PAGE);
+  const row = (t, s) => `<button type="button" class="res" data-task="${esc(t.id)}"><b>${esc(t.title)}</b><small>${[esc(chName(t.dept)), t.who ? "👤 " + esc(t.who) : "👤 بدون مسؤول", s].filter(Boolean).join(" · ")}</small></button>`;
+  const list = (k, h, l, f) => l.length ? `<h3 class="ph">${h} (${l.length})</h3>${(todMore.has(k) ? l : l.slice(0, 5)).map(f).join("")}${l.length > 5 && !todMore.has(k) ? `<button type="button" class="ghost" data-more="${k}">عرض الكل (${l.length})</button>` : ""}` : "";
+  // الحضور
+  const err = hrSubs.staff?.err || hrSubs.tday?.err, ready = hrOk.staff && hrOk.tday, W = working(td), D = tatt[td], m = D?.m || {}, n = q => W.filter(x => m[x.id] === q).length, here = n("p") + n("l"), ab = W.filter(x => isAbs(m[x.id])), un = W.filter(x => !m[x.id]).length, lt = W.filter(x => m[x.id] === "l"), vac = W.filter(x => m[x.id] === "v");
+  const why = x => { const q = m[x.id]; return q === "a" ? "لسا ما تحدد" : ABS[q] + (q === "e" && D.n?.[x.id] ? "، " + D.n[x.id] : "") }, line = (t, l, f = x => esc(x.name)) => l.length ? `<p><b>${t}:</b> ${l.map(f).join("، ")}</p>` : "";
+  const yw = working(y), ym = tatt[y]?.m || {}, yab = yw.filter(x => isAbs(ym[x.id])).length, yh = yw.filter(x => ym[x.id] === "p" || ym[x.id] === "l").length;
+  const att0 = err ? `<p>ما قدرت أفتح بيانات الحضور. تأكد إنك نشرت القواعد (Rules) بـ Firebase.</p><button type="button" class="ghost" data-retry="1">🔄 جرّب مرة تانية</button>` : !ready ? `<p>⏳ جاري التحميل…</p>` : !staff.length ? `<p>ما في موظفين لسا.</p><button type="button" class="ghost" data-hr="staff">👥 ضيف الموظفين</button>`
+    : `${isOff(td) ? `<p>اليوم عطلة.</p>` : ""}${un === W.length ? (isOff(td) ? "" : `<p class="askl">لسا ما انسجّل حضور اليوم.</p>`) : `<p><b>${here}</b> حاضر من ${W.length}${un ? `، وباقي ${un} ما انسجّلوا` : ""}</p>`}${line("❌ غايب", ab, x => `${esc(x.name)} <small>(${esc(why(x))})</small>`)}${line("⏰ متأخر", lt)}${line("🌴 إجازة", vac)}${yh + yab ? `<p class="mu">مبارح: ${yh} حاضر${yab ? `، ${yab} غايب` : ""}</p>` : ""}<button type="button" class="ghost" data-hr="att">🗓 افتح الدوام</button>`;
+  const notes = k => { const l = notesOf(tatt[k]).map(x => x.s ? { ...x, x: `${stName(x.s) || "موظف"}: ${x.x || ""}` } : x); return l.length ? `<h3 class="ph">📝 ملاحظات المشرف ${k === td ? "اليوم" : "مبارح"} (${l.length})</h3>${notesHtml(l, true)}` : "" };
+  $("todbody").innerHTML = `<p class="okl">${WD[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}</p>
+  ${kpi([[ready && W.length && un < W.length ? `${here}/${W.length}` : "·", "حاضر"], [late.length, "متأخرة", late.length ? "bad" : ""], [rev.length, "ناطرة تأكيد"], [done.length + (full ? "+" : ""), "خلصت اليوم"]])}
+  ${lvNew.length ? `<button type="button" class="res al" data-hr="leave"><span>🌴</span><span><b>${lvNew.length === 1 ? "طلب إجازة" : lvNew.length + " طلبات إجازة"} بانتظار موافقتك</b><small>${lvNew.map(v => esc(v.name)).join("، ")}</small></span></button>` : ""}
+  ${list("rev", "✋ ناطرة تأكيدك", rev, t => cardHtml(t))}
+  <h3 class="ph">🗓 الحضور</h3><div class="pcard tod">${att0}</div>${notes(td)}${notes(y)}
+  ${list("late", "⏰ مهام متأخرة", late, t => row(t, `<span class="bad">متأخرة ${nDays(dayDiff(t.due, td))}</span>`))}
+  ${list("now", "📌 موعدها اليوم", now, t => row(t, t.status === "doing" ? "⏳ عم تنعمل" : ""))}
+  ${none ? `<button type="button" class="res al" data-none="1"><span>👤</span><span><b>${none === 1 ? "مهمة وحدة بدون مسؤول" : none <= 10 ? none + " مهام بدون مسؤول" : none + " مهمة بدون مسؤول"}</b><small>اكبس لتشوفها وتحدد المسؤول</small></span></button>` : ""}
+  ${list("done", "✅ خلصت اليوم", done, t => row(t, t.doneBy ? "أنهاها " + esc(t.doneBy) : ""))}
+  ${rev.length + late.length + now.length + none + done.length ? "" : `<p class="okl">ما في مهام متأخرة أو موعدها اليوم.</p>`}`;
+}
+$("todbody").onclick = e => {
+  const b = e.target.closest("button"), d = b?.dataset; if (!b) return;
+  if (d.id) return taskAct(e);
+  if (d.a === "play") return playVoice(d.f);
+  if (d.more) { todMore.add(d.more); return drawToday() }
+  if (d.retry) { ["staff", "tday"].forEach(k => { if (hrSubs[k]?.err) { hrSubs[k].off(); delete hrSubs[k] } }); return drawToday() }
+  if (d.none) { $("fdept").value = ""; $("fwho").value = "none"; show("tasks"); return drawTasks() }
+  if (d.hr) { hrSeg = d.hr; if (d.hr === "att") { attView = "day"; hrDay = today() } hrForce = true; return show("hr") }
+  if (d.task) { const t = tasks.find(x => x.id === d.task); if (t) openTask(t) }
+};
+
 /* ================= البحث ================= */
 function drawSearch() {
   const q = $("q").value.trim().toLowerCase();
@@ -1117,7 +1271,7 @@ function drawSearch() {
 /* ================= التنقل ================= */
 function show(v) {
   if (v !== "chats") backTo = "";
-  if (v === "tasks") subAllDone(); if (v === "admin") subLog(); if (v === "hr") setTimeout(drawHr); if (v === "att") { supBack = 0; setTimeout(drawAtt) }
+  if (v === "tasks" || v === "today") subAllDone(); if (v === "today") setTimeout(drawToday); if (v === "admin") subLog(); if (v === "hr") setTimeout(drawHr); if (v === "att") { supBack = 0; setTimeout(drawAtt) }
   document.querySelectorAll("nav.tabs button").forEach(x => x.setAttribute("aria-selected", x.dataset.v === v));
   document.querySelectorAll(".view").forEach(x => x.classList.toggle("on", x.id === v));
   if (v === "chats") drawMsgs(); if (v === "search") { drawSearch(); $("q").focus() } if (v === "admin" && !dirty) drawAdmin();
@@ -1309,7 +1463,7 @@ $("addt").onclick = () => taskDlg();
 $("tquick").onclick = e => { const b = e.target.closest("[data-d]"); if (!b) return; const d = new Date(); d.setDate(d.getDate() + +b.dataset.d); $("tshow").value = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") };
 $("schedl").onclick = $("cols").onclick = e => taskAct(e);
 // كل 10 دقايق منعيد الرسم حتى تطلع المهام المجدولة بيومها
-setInterval(() => { if (me) { drawTasks(); if (started) { checkMine(); dayPop() } } }, 600000);
+setInterval(() => { if (me) { drawTasks(); if (started) { checkMine(); if (!tourPop()) dayPop() } } }, 600000);
 $("tcancel").onclick = () => $("tdlg").classList.remove("on");
 $("tform").onsubmit = async e => {
   e.preventDefault(); const wu = $("twho").value, title = $("ttitle").value.trim(); if (!title) return;
@@ -1380,10 +1534,13 @@ $("results").onclick = e => {
 /* ================= الملف الشخصي ================= */
 $("me").onclick = () => {
   if (!me) return;
-  $("pdname").textContent = me.name; $("pdinfo").textContent = `اليوزر نيم: ${me.username} · الصلاحية: ${RL[me.role]}${owner ? " · صاحب البورتال" : ""}`;
+  $("pdname").textContent = me.name; $("pdinfo").textContent = `اليوزر نيم: ${me.username} · الصلاحية: ${RL[me.role]}${owner ? " · صاحب التطبيق" : ""}`;
   $("pderr").textContent = ""; $("notif").hidden = !("Notification" in window) || Notification.permission === "granted";
+  $("vert").textContent = "نسخة " + VER; drawSize();
   $("pdlg").classList.add("on");
 };
+$("phelp").onclick = () => { $("pdlg").classList.remove("on"); tourOpen() };
+$("pver").onclick = () => { if (!navigator.serviceWorker?.controller) return location.reload(); askVer = true; $("vert").textContent = "⏳ عم شوف…"; askSw() };
 $("pclose").onclick = () => $("pdlg").classList.remove("on");
 $("logout").onclick = async () => { $("pdlg").classList.remove("on"); window.caches?.delete(IMGS).catch(() => { }); await signOut(auth) };
 $("notif").onclick = async () => { try { const p = await Notification.requestPermission(); $("pderr").textContent = p === "granted" ? "✓ تفعّلت التنبيهات" : "ما انسمح بالتنبيهات من إعدادات المتصفح"; $("notif").hidden = p === "granted" } catch { } };
@@ -1489,17 +1646,17 @@ $("addp").onsubmit = async e => {
     const w = writeBatch(fs);
     if (ex) {
       newUid = ex.id;
-      text = `أهلاً ${ex.data().name}، انضفت لـ ${fname} بالبورتال. ادخل بنفس حسابك (${u}) وبدّل المعمل من فوق.`;
+      text = `أهلاً ${ex.data().name}، انضفت لـ ${fname} بالتطبيق. ادخل بنفس حسابك (${u}) وبدّل المعمل من فوق.`;
     } else {
       if (p.length < 6) { $("perr").textContent = "كلمة السر 6 أحرف عالأقل."; return }
       sec = initializeApp(cfgFb, "add-" + uid());
-      const sa = getAuth(sec); await setPersistence(sa, inMemoryPersistence);
+      const sa = initializeAuth(sec, { persistence: inMemoryPersistence });
       if (useEmu) connectAuthEmulator(sa, "http://127.0.0.1:9099", { disableWarnings: true });
       const cred = await createUserWithEmailAndPassword(sa, toEmail(u), p);
       await signOut(sa);
       newUid = cred.user.uid;
       w.set(doc(fs, "users", newUid), { name, username: u, owner: false, createdIn: FID, createdAt: Date.now() });
-      text = `أهلاً ${name}، هاد حسابك ببورتال ${fname}:\nالرابط: ${location.origin + location.pathname}\nاليوزر نيم: ${u}\nكلمة السر: ${p}\n(بتقدر تغيّر كلمة السر من اسمك فوق)`;
+      text = `أهلاً ${name}، هاد حسابك بتطبيق ${fname}:\nالرابط: ${location.origin + location.pathname}\nاليوزر نيم: ${u}\nكلمة السر: ${p}\n(بتقدر تغيّر كلمة السر من اسمك فوق)`;
     }
     w.set(dc("members", newUid), { uid: newUid, name: ex ? ex.data().name : name, username: u, role, perms, active: true, createdAt: Date.now() });
     logOp(w, "member_add", { title: ex ? ex.data().name : name, to: RL[role] });

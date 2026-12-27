@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-v="8">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>تنظيم العمل بالمعمل</title>
-<meta name="claude:search" content="بورتال لتنظيم العمل والمهام في المعامل، يشبه Slack وTrello. فيه تسجيل دخول بيوزر نيم، وقنوات محادثة للأقسام، ولوحة مهام، وصلاحيات لكل شخص، وسجل عمليات، وأكتر من معمل. تصميم عربي من اليمين لليسار يناسب الموبايل.">
+<meta name="claude:search" content="تطبيق لتنظيم العمل والمهام في المعامل، يشبه Slack وTrello. فيه تسجيل دخول بيوزر نيم، وقنوات محادثة للأقسام، ولوحة مهام، وصلاحيات لكل شخص، وسجل عمليات، وأكتر من معمل. تصميم عربي من اليمين لليسار يناسب الموبايل.">
 <meta name="theme-color" content="#0d0f11">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -16,11 +16,14 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="app.css">
+<link rel="modulepreload" href="lib.js">
+<script>try{document.documentElement.style.setProperty("--z",+localStorage.getItem("fz")||1)}catch(e){}</script>
 </head>
 <body>
 <header style="padding-top:max(10px,env(safe-area-inset-top))"><h1><span id="appname">المعمل</span> <b>·</b> تنظيم العمل</h1><select id="fac" aria-label="المعمل" hidden></select><button id="me" type="button">…</button></header>
 <div id="mode">جاري التحميل…</div>
 <div id="off" hidden>📴 ما في نت. اللي بتكتبه بينحفظ وبينبعت لحاله لما يرجع.</div>
+<button id="upd" type="button" hidden>🔄 في نسخة جديدة من التطبيق. اكبس هون لتفتحها.</button>
 <main>
 <section class="view on" id="chats" aria-label="المحادثات">
  <div id="chlist"></div>
@@ -64,6 +67,7 @@
 <section class="view" id="att" aria-label="الحضور"><div id="attsc"><div id="attbody"></div></div>
  <div id="nfileprev" class="fprev"></div>
  <form class="send" id="nform" hidden><button type="button" id="nwho" hidden></button><button type="button" id="nclip" hidden></button><button type="button" class="clip" id="nmic" title="ملاحظة صوتية" aria-label="تسجيل ملاحظة صوتية">🎤</button><input type="file" id="nfile" hidden><input type="text" id="ntxt" maxlength="1000" autocomplete="off" aria-label="ملاحظة"><button class="btn">إضافة</button></form></section>
+<section class="view" id="today" aria-label="المعمل اليوم"><div id="todbody"></div></section>
 <section class="view" id="search" aria-label="البحث">
  <div class="tbar"><h2>بحث</h2><input id="q" type="search" placeholder="ابحث برسالة أو مهمة أو اسم…" aria-label="بحث"></div>
  <div id="results"></div>
@@ -95,18 +99,22 @@
   <div class="arow"><label class="tm">أول 5 سنين <input id="hr_l1" type="number" min="0" max="365" inputmode="numeric"></label><label class="tm">من 5 لـ 10 <input id="hr_l2" type="number" min="0" max="365" inputmode="numeric"></label><label class="tm">فوق 10 <input id="hr_l3" type="number" min="0" max="365" inputmode="numeric"></label></div>
   <details class="hlp"><summary>شاشة عالباب، حتى يسجّل كل عامل لحاله (اختياري)</summary><p>طالما المشرف عم يسجّل الحضور ما بتلزمك. إذا بدك تشغّلها: 1. من "شخص جديد" اعمل حساب باسم "شاشة الباب"، عامل، وفعّله بس صلاحية "شاشة باب الدوام". 2. افتح التطبيق بهالحساب على تلفون أو تابلت قديم عند الباب، واتركه مفتوح عالشاحن. 3. كل موظف إله رقم سري من 4 أرقام، بتلاقيه بملفه بالموارد البشرية. للخروج من الشاشة: اكبس على الساعة 5 مرات.</p></details>
   <button class="btn" id="hrsave" type="button">💾 حفظ إعدادات الموارد</button> <span id="hrdirty" style="color:var(--red);font-size:14px"></span></div>
+ <div class="apanel" data-nav="⬇️ نسخة إكسل"><h3>⬇️ نسخة إكسل</h3><p>ملف واحد فيه المهام والرسائل والموظفين والدوام والإجازات، كل شي بورقة لحاله. الصور والتسجيلات ما بتدخل بالملف. احفظه عندك كل فترة، لأنه ما في نسخة احتياطية تانية.</p>
+  <div class="arow"><select id="xper" aria-label="المدة"><option value="1">هالشهر</option><option value="3" selected>آخر 3 شهور</option><option value="12">آخر سنة</option><option value="0">من الأول</option></select><button class="btn" id="xgo" type="button">⬇️ جهّز الملف</button></div>
+  <p id="xst" aria-live="polite" style="margin:8px 0 0"></p></div>
  <div class="apanel" data-nav="📜 السجل"><h3>📜 سجل العمليات</h3><p>كل حذف، وكل تغيير حالة، وكل تعديل على الأشخاص، بينحفظ هون باسم اللي عمله ووقته. المهام المحذوفة بتقدر ترجّعها.</p>
   <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="edit_task">✏️ تعديل مهام</option><option value="review">✋ بلّغ إنه خلّص</option><option value="hr">👥 الموارد البشرية</option><option value="member_edit">⚙️ تعديل صلاحيات</option></select>
   <div id="alog"></div></div>
 </section>
 </main>
 <nav class="tabs" role="tablist" style="padding-bottom:env(safe-area-inset-bottom)">
+ <button role="tab" aria-selected="false" data-v="today" id="todtab" hidden>🏭 اليوم</button>
  <button role="tab" aria-selected="false" data-v="att" id="atttab" hidden>🗓 الحضور <span id="attn"></span></button>
  <button role="tab" aria-selected="true" data-v="chats">المحادثات <span id="unr"></span></button>
  <button role="tab" aria-selected="false" data-v="tasks">المهام <span id="mine"></span></button>
  <button role="tab" aria-selected="false" data-v="hr" id="hrtab" hidden>👥 <span class="lg" id="hrlg">الموارد البشرية</span><span class="sm" id="hrsm">الموظفين</span> <span id="hrn"></span></button>
- <button role="tab" aria-selected="false" data-v="search">🔍 بحث</button>
- <button role="tab" aria-selected="false" data-v="admin" id="admtab" hidden>⚙️ الإدارة</button>
+ <button role="tab" aria-selected="false" data-v="search" aria-label="بحث">🔍 <span class="sr">بحث</span></button>
+ <button role="tab" aria-selected="false" data-v="admin" id="admtab" hidden><span class="gi">⚙️ </span>الإدارة</button>
 </nav>
 
 <div class="dlg" id="tdlg"><form id="tform">
@@ -183,11 +191,20 @@
 <div class="dlg" id="pdlg"><form id="pform">
  <h3 id="pdname"></h3>
  <p id="pdinfo" style="margin:0;color:var(--mute)"></p>
+ <div class="szl">حجم الكتابة<div id="szp"></div></div>
+ <button class="ghost" type="button" id="phelp">❓ كيف بستعمل التطبيق</button>
  <button class="ghost" type="button" id="notif">🔔 تفعيل التنبيهات على هالجهاز</button>
  <label>كلمة السر الحالية<input id="oldp" type="password" autocomplete="current-password" dir="ltr"></label>
  <label>كلمة سر جديدة (6 أحرف عالأقل)<input id="newp" type="password" autocomplete="new-password" dir="ltr" minlength="6"></label>
  <div class="msg-err" id="pderr"></div>
  <div class="end"><button class="btn">تغيير كلمة السر</button><button class="ghost" type="button" id="pclose">إغلاق</button><button class="ghost" type="button" id="logout" style="margin-inline-start:auto">🚪 تسجيل خروج</button></div>
+ <div class="vr"><span id="vert"></span><button type="button" id="pver">شوف إذا في تحديث</button></div>
+</form></div>
+
+<div class="dlg" id="tourd"><form onsubmit="return false">
+ <h3 id="tourh">👋 أهلاً</h3>
+ <div id="tourb"></div>
+ <div class="end"><button class="btn wide" type="button" id="tourx">تمام، فهمت</button></div>
 </form></div>
 
 <div class="dlg" id="fdlg"><form id="fform">
@@ -212,7 +229,7 @@
   <button class="btn">دخول</button>
  </form>
  <form id="setupf" hidden>
-  <div class="logo"><img src="icons/icon-192.png" alt=""><h2>إعداد البورتال أول مرة</h2></div>
+  <div class="logo"><img src="icons/icon-192.png" alt=""><h2>إعداد التطبيق أول مرة</h2></div>
   <p>هاي الخطوة بتنعمل مرة وحدة بس. الحساب اللي بتعمله هون بيكون حساب المدير.</p>
   <label>اسمك<input id="sn" required maxlength="30" placeholder="مثلاً: عمّار"></label>
   <label>اليوزر نيم (بالإنجليزي)<input id="su" dir="ltr" autocapitalize="none" required maxlength="30" placeholder="ammar"></label>
