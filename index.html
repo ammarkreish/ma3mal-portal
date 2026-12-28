@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl" data-v="8">
+<html lang="ar" dir="rtl" data-v="9">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -57,8 +57,13 @@
   <button class="btn" id="addt" type="button">+ مهمة جديدة</button>
  </div>
  <div id="tchips" role="group" aria-label="أي مهام"></div>
+ <button class="res" id="tobuy" type="button" hidden></button>
  <details class="apanel" id="sched" hidden><summary>🗓 مهام مجدولة (<span id="schedn">0</span>): بتطلع لحالها بـ "مطلوب" بيومها</summary><div id="schedl"></div></details>
  <div class="cols" id="cols"></div>
+</section>
+<section class="view" id="buy" aria-label="المشتريات">
+ <div class="tbar"><h2>🛒 المشتريات</h2><select id="bwho" aria-label="أي طلبات"></select><select id="bcat" aria-label="الفئة"></select><button class="btn" id="badd" type="button">+ طلب شراء</button></div>
+ <div id="buybody"></div>
 </section>
 <section class="view" id="hr" aria-label="الموارد البشرية">
  <div id="hrseg" role="group" aria-label="أقسام الموارد البشرية"></div>
@@ -99,26 +104,33 @@
   <div class="arow"><label class="tm">أول 5 سنين <input id="hr_l1" type="number" min="0" max="365" inputmode="numeric"></label><label class="tm">من 5 لـ 10 <input id="hr_l2" type="number" min="0" max="365" inputmode="numeric"></label><label class="tm">فوق 10 <input id="hr_l3" type="number" min="0" max="365" inputmode="numeric"></label></div>
   <details class="hlp"><summary>شاشة عالباب، حتى يسجّل كل عامل لحاله (اختياري)</summary><p>طالما المشرف عم يسجّل الحضور ما بتلزمك. إذا بدك تشغّلها: 1. من "شخص جديد" اعمل حساب باسم "شاشة الباب"، عامل، وفعّله بس صلاحية "شاشة باب الدوام". 2. افتح التطبيق بهالحساب على تلفون أو تابلت قديم عند الباب، واتركه مفتوح عالشاحن. 3. كل موظف إله رقم سري من 4 أرقام، بتلاقيه بملفه بالموارد البشرية. للخروج من الشاشة: اكبس على الساعة 5 مرات.</p></details>
   <button class="btn" id="hrsave" type="button">💾 حفظ إعدادات الموارد</button> <span id="hrdirty" style="color:var(--red);font-size:14px"></span></div>
- <div class="apanel" data-nav="⬇️ نسخة إكسل"><h3>⬇️ نسخة إكسل</h3><p>ملف واحد فيه المهام والرسائل والموظفين والدوام والإجازات، كل شي بورقة لحاله. الصور والتسجيلات ما بتدخل بالملف. احفظه عندك كل فترة، لأنه ما في نسخة احتياطية تانية.</p>
+ <div class="apanel" id="abuy" data-nav="🛒 المشتريات"><h3>🛒 المشتريات</h3><p>مسؤول المشتريات: <b id="bc_who"></b>. بتحدده من مربعات كل شخص فوق، تحت "الأشخاص". بيوصله كل طلب جديد وتذكير بالناقص، وبيشوف الأسعار والفواتير هو والمدراء بس.</p>
+  <h4>ذكّرني بالطلب إذا ما صار عليه أي حركة</h4><div class="arow"><label class="tm">العاجل بعد <input id="bc_u" type="number" min="0" max="90" inputmode="numeric"> يوم</label><label class="tm">العادي بعد <input id="bc_n" type="number" min="0" max="90" inputmode="numeric"> يوم</label></div><p>0 = بدون تذكير. إذا المورد أعطى موعد، التذكير بيكون لما يفوت الموعد.</p>
+  <h4>الفئات</h4><p>كل فئة بسطر.</p><textarea id="bc_cats" rows="5" aria-label="فئات المشتريات"></textarea>
+  <h4>قسم المشتريات</h4><div class="arow"><select id="bc_dept" aria-label="قسم المشتريات"></select></div>
+  <button class="btn" id="bcsave" type="button">💾 حفظ إعدادات المشتريات</button> <span id="bcdirty" style="color:var(--red);font-size:14px"></span></div>
+ <div class="apanel" data-nav="⬇️ نسخة إكسل"><h3>⬇️ نسخة إكسل</h3><p>ملف واحد فيه المهام والمشتريات والرسائل والموظفين والدوام والإجازات، كل شي بورقة لحاله. الصور والتسجيلات ما بتدخل بالملف. احفظه عندك كل فترة، لأنه ما في نسخة احتياطية تانية.</p>
   <div class="arow"><select id="xper" aria-label="المدة"><option value="1">هالشهر</option><option value="3" selected>آخر 3 شهور</option><option value="12">آخر سنة</option><option value="0">من الأول</option></select><button class="btn" id="xgo" type="button">⬇️ جهّز الملف</button></div>
   <p id="xst" aria-live="polite" style="margin:8px 0 0"></p></div>
  <div class="apanel" data-nav="📜 السجل"><h3>📜 سجل العمليات</h3><p>كل حذف، وكل تغيير حالة، وكل تعديل على الأشخاص، بينحفظ هون باسم اللي عمله ووقته. المهام المحذوفة بتقدر ترجّعها.</p>
-  <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="edit_task">✏️ تعديل مهام</option><option value="review">✋ بلّغ إنه خلّص</option><option value="hr">👥 الموارد البشرية</option><option value="member_edit">⚙️ تعديل صلاحيات</option></select>
+  <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="edit_task">✏️ تعديل مهام</option><option value="review">✋ بلّغ إنه خلّص</option><option value="buy">🛒 المشتريات</option><option value="hr">👥 الموارد البشرية</option><option value="member_edit">⚙️ تعديل صلاحيات</option></select>
   <div id="alog"></div></div>
 </section>
 </main>
 <nav class="tabs" role="tablist" style="padding-bottom:env(safe-area-inset-bottom)">
- <button role="tab" aria-selected="false" data-v="today" id="todtab" hidden>🏭 اليوم</button>
- <button role="tab" aria-selected="false" data-v="att" id="atttab" hidden>🗓 الحضور <span id="attn"></span></button>
- <button role="tab" aria-selected="true" data-v="chats">المحادثات <span id="unr"></span></button>
- <button role="tab" aria-selected="false" data-v="tasks">المهام <span id="mine"></span></button>
- <button role="tab" aria-selected="false" data-v="hr" id="hrtab" hidden>👥 <span class="lg" id="hrlg">الموارد البشرية</span><span class="sm" id="hrsm">الموظفين</span> <span id="hrn"></span></button>
- <button role="tab" aria-selected="false" data-v="search" aria-label="بحث">🔍 <span class="sr">بحث</span></button>
- <button role="tab" aria-selected="false" data-v="admin" id="admtab" hidden><span class="gi">⚙️ </span>الإدارة</button>
+ <button role="tab" aria-selected="false" data-v="today" id="todtab" hidden><i aria-hidden="true">🏭</i><span>اليوم</span></button>
+ <button role="tab" aria-selected="false" data-v="att" id="atttab" hidden><i aria-hidden="true">🗓</i><span>الحضور</span><b id="attn"></b></button>
+ <button role="tab" aria-selected="true" data-v="chats"><i aria-hidden="true">💬</i><span>المحادثات</span><b id="unr"></b></button>
+ <button role="tab" aria-selected="false" data-v="tasks"><i aria-hidden="true">📌</i><span>المهام</span><b id="mine"></b></button>
+ <button role="tab" aria-selected="false" data-v="buy" id="buytab" hidden><i aria-hidden="true">🛒</i><span>المشتريات</span><b id="buyn"></b></button>
+ <button role="tab" aria-selected="false" data-v="hr" id="hrtab" hidden><i aria-hidden="true">👥</i><span class="lg" id="hrlg">الموارد البشرية</span><span class="sm" id="hrsm">الموظفين</span><b id="hrn"></b></button>
+ <button role="tab" aria-selected="false" data-v="search"><i aria-hidden="true">🔍</i><span>بحث</span></button>
+ <button role="tab" aria-selected="false" data-v="admin" id="admtab" hidden><i aria-hidden="true">⚙️</i><span>الإدارة</span></button>
 </nav>
 
 <div class="dlg" id="tdlg"><form id="tform">
  <h3 id="tdh">مهمة جديدة</h3>
+ <button class="res al" id="tbuy" type="button" hidden><span>🛒</span><span><b>بدك تشتري شي؟</b><small>اكبس هون لطلب شراء فيه العدد وكم وصل منه.</small></span></button>
  <label>شو المطلوب؟<input id="ttitle" required maxlength="4000" placeholder="مثلاً: تغيير سكين ماكينة القص"></label>
  <div class="row">
   <label>القسم<select id="tdept"></select></label>
@@ -142,6 +154,38 @@
  <div class="att" id="ratt"><button class="ghost" type="button" id="rclip">📷 صورة</button><button class="ghost" type="button" id="rmic">🎤 صوت</button><small>اختياري</small></div><input type="file" id="rfile" accept="image/*" hidden>
  <div id="rfileprev" class="fprev"></div>
  <div class="end"><button class="btn" id="rsave">ابعت للتأكيد</button><button class="ghost" type="button" id="rcancel">إلغاء</button></div>
+</form></div>
+
+<div class="dlg" id="bdlg"><form id="bform">
+ <h3 id="bh">🛒 طلب شراء جديد</h3>
+ <label>شو بدك تشتري؟<input id="b_item" required maxlength="200" list="bitems" autocomplete="off" placeholder="مثلاً: بسطون هوا"></label><datalist id="bitems"></datalist>
+ <div class="row"><label>العدد<input id="b_qty" required maxlength="12" inputmode="decimal" autocomplete="off" placeholder="مثلاً: 4"></label><label>الوحدة<select id="b_unit"></select></label></div>
+ <div class="row"><label>الفئة<select id="b_cat" required></select></label><label>لأي قسم؟<input id="b_for" required maxlength="40" list="bfors" autocomplete="off" placeholder="مثلاً: الصيانة"></label></div><datalist id="bfors"></datalist>
+ <div class="szb" role="group" aria-label="مستعجل؟" id="b_urg"><button type="button" data-u="1">غير عاجل</button><button type="button" data-u="3">🔴 عاجل</button></div>
+ <label>السبب أو لأي ماكينة (اختياري)<input id="b_why" maxlength="200" autocomplete="off"></label>
+ <label>ملاحظات (اختياري)<textarea id="b_note" rows="2" maxlength="1000"></textarea></label>
+ <div class="att" id="batt"><button class="ghost" type="button" id="bclip">📷 صورة القطعة</button><button class="ghost" type="button" id="bmic">🎤 صوت</button><small id="bhas">اختياري</small></div><input type="file" id="bfile" accept="image/*" hidden>
+ <div id="bfileprev" class="fprev"></div>
+ <div class="msg-err" id="berr"></div>
+ <div class="end"><button class="btn" id="bsave" value="1">ابعت الطلب</button><button class="ghost" id="bagain" value="again">+ بند تاني</button><button class="ghost" type="button" id="bcancel">إلغاء</button></div>
+</form></div>
+
+<div class="dlg" id="qdlg"><form id="qform" novalidate>
+ <h3 id="qh"></h3><p id="qt" class="qt"></p>
+ <div id="q_a"><label><span id="q_nt">كم وصل؟</span><span class="qn"><input id="q_n" maxlength="12" inputmode="decimal" autocomplete="off"><b id="q_u"></b></span></label><p id="q_live" class="okl" aria-live="polite"></p></div>
+ <div id="q_whyb" class="gch" role="group" aria-label="سبب المرتجع"><button type="button" data-w="خربانة">خربانة</button><button type="button" data-w="غلط">غلط</button><button type="button" data-w="زيادة">زيادة</button><button type="button" data-w="سبب تاني">سبب تاني</button></div>
+ <label id="q_supl">المورد (اختياري)<input id="q_sup" maxlength="60" list="bsups" autocomplete="off"></label><datalist id="bsups"></datalist>
+ <div id="q_etab" class="qb0"><label>إيمتى متوقع يوصل؟ (اختياري)<input id="q_eta" type="date"></label><div class="quick"><button type="button" class="small" data-for="q_eta" data-d="1">بكرا</button><button type="button" class="small" data-for="q_eta" data-d="3">بعد 3 أيام</button><button type="button" class="small" data-for="q_eta" data-d="7">بعد أسبوع</button></div></div>
+ <div id="q_restb" class="qbox"><b id="q_restt"></b><div class="szb" role="group" aria-labelledby="q_restt" id="q_restg"><button type="button" data-k="wait"></button><button type="button" data-k="close"></button></div>
+  <div id="q_wait" class="qb0"><label>إيمتى متوقع يوصل الباقي؟ (اختياري)<input id="q_eta2" type="date"></label><div class="quick"><button type="button" class="small" data-for="q_eta2" data-d="1">بكرا</button><button type="button" class="small" data-for="q_eta2" data-d="3">بعد 3 أيام</button><button type="button" class="small" data-for="q_eta2" data-d="7">بعد أسبوع</button></div><label>الباقي من مورد تاني؟ (اختياري)<input id="q_sup2" maxlength="60" list="bsups" autocomplete="off" placeholder="فاضي = نفس المورد"></label></div></div>
+ <div id="q_pb" class="qbox"><b>💰 السعر والفاتورة <small>(بيشوفهم المدير ومسؤول المشتريات بس)</small></b>
+  <div class="row"><label>السعر الكلي<input id="q_price" maxlength="16" inputmode="decimal" autocomplete="off"></label><label>العملة<select id="q_cur"></select></label></div>
+  <div class="att"><button class="ghost" type="button" id="vclip">🧾 صورة الفاتورة</button><button type="button" id="vmic" hidden></button><small id="q_inv"></small></div><input type="file" id="vfile" accept="image/*" hidden><div id="vfileprev" class="fprev"></div></div>
+ <details id="q_det"><summary>تفاصيل تانية (اختياري)</summary><div class="qb0"><label id="q_whol">مين استلم؟<input id="q_who" maxlength="40" autocomplete="off"></label><label>ملاحظة<input id="q_note" maxlength="500" autocomplete="off"></label>
+  <div class="att" id="qatt"><button class="ghost" type="button" id="qclip">📷 صورة</button><button class="ghost" type="button" id="qmic">🎤 صوت</button></div><input type="file" id="qfile" accept="image/*" hidden><div id="qfileprev" class="fprev"></div></div></details>
+ <label id="q_nl">السبب (اختياري)<input id="q_nx" maxlength="500" autocomplete="off"></label>
+ <div class="msg-err" id="qerr"></div>
+ <div class="end"><button class="btn" id="qsave">حفظ</button><button class="ghost" type="button" id="qcancel">رجوع</button></div>
 </form></div>
 
 <div class="dlg" id="stdlg"><form id="stform">

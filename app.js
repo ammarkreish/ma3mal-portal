@@ -11,7 +11,7 @@ import {
 } from "./lib.js";
 
 // رقم النسخة: لازم يكون نفسه هون وبأول index.html وبأول app.css، حتى ما تشتغل ملفات من نسختين مع بعض
-const VER = "8";
+const VER = "9";
 
 /* ================= إعداد ================= */
 const $ = i => document.getElementById(i);
@@ -90,7 +90,7 @@ let unsubs = [], chanSubs = {}, settingUp = false, chLimit = {};
 // توفير القراءات: القسم المفتوح بيحمّل آخر 40 رسالة، وباقي الأقسام آخر 20 بس. الأقدم بينطلب بزر.
 const PAGE = 40, PAGE_BG = 20, DONE_PAGE = 20;
 const fileCache = {};
-let openReady = {}, extra = {}, extraSubs = {}, thrMsgs = [], thrSub = null, backTo = "", editId = "", revTask = null, logOn = false, started = false, cfgReady = false;
+let doneLim = {}, openReady = {}, extra = {}, extraSubs = {}, thrMsgs = [], thrSub = null, backTo = "", editId = "", revTask = null, logOn = false, started = false, cfgReady = false;
 
 const words = d => { const w = cfg.channels.find(x => x.id === d)?.words; return Array.isArray(w) && w.length === 3 && w.every(x => x && x.trim()) ? w : W0 };
 const fl = d => { const w = words(d); return { todo: "📌 " + w[0], doing: "⏳ " + w[1], done: "✅ " + w[2], go: "⏳ بلّشت", fin: "✅ " + w[2] } };
@@ -98,8 +98,8 @@ const lvl = () => me?.role || 0;
 // صلاحيات كل شخص (بيعدّلها المدير من شاشة الإدارة)
 // صلاحيات الموارد البشرية: كل وحدة لحالها، وما بتنعطى تلقائي لحدا غير المدير
 const HRP = [["att", "🗓 يسجّل الحضور (بتاب لحاله)"], ["hr", "👥 يدير الموظفين والإجازات"], ["gate", "🚪 شاشة باب الدوام بس (لجهاز، مش لشخص)"]];
-const PERMS = [["task", "📌 ينشئ مهام"], ["done", "✅ يعلّم تم"], ["del", "🗑 يحذف مهام"], ["pin", "📍 يثبّت رسائل"], ["files", "📎 يبعت صور وصوت"], ...HRP];
-const DEFP = (role, k) => role >= 3 || k === "task" || k === "files" || (role >= 2 && !HRP.some(x => x[0] === k));
+const PERMS = [["task", "📌 ينشئ مهام"], ["done", "✅ يعلّم تم"], ["del", "🗑 يحذف مهام"], ["pin", "📍 يثبّت رسائل"], ["files", "📎 يبعت صور وصوت"], ["buy", "🛒 مسؤول المشتريات (بيشوف الأسعار والفواتير)"], ...HRP];
+const DEFP = (role, k) => role >= 3 || k === "task" || k === "files" || (role >= 2 && k !== "buy" && !HRP.some(x => x[0] === k));
 const permOf = (u, k) => u.role >= 3 ? true : typeof u.perms?.[k] === "boolean" ? u.perms[k] : DEFP(u.role, k);
 const perm = k => me ? permOf(me, k) : false;
 const permBoxes = (get, role) => PERMS.map(([k, l]) => `${k === "att" ? `<span class="wl">👥 الموارد البشرية:</span>` : ""}<label class="pk"><input type="checkbox" data-f="${k}" ${get(k) || role >= 3 ? "checked" : ""} ${role >= 3 ? "disabled" : ""}> ${l}</label>`).join("");
@@ -221,7 +221,7 @@ function stopAll() {
   logs = []; unsubs.forEach(f => f()); unsubs = [];
   Object.values(chanSubs).forEach(o => Object.values(o).forEach(f => f())); chanSubs = {};
   Object.values(extraSubs).forEach(f => f()); extraSubs = {}; extra = {}; thrSub?.(); thrSub = null; thrMsgs = [];
-  msgsBy = {}; tasksBy = {}; msgs = []; tasks = []; users = {}; openReady = {}; firstLoad = {}; chLimit = {}; logOn = false; started = false; hrOff(); gateStop(); cfgReady = false; cfg = clone(DEF); CH = [];
+  msgsBy = {}; tasksBy = {}; msgs = []; tasks = []; users = {}; openReady = {}; firstLoad = {}; chLimit = {}; doneLim = {}; logOn = false; started = false; hrOff(); gateStop(); cfgReady = false; cfg = clone(DEF); CH = [];
 }
 // عدّاد القراءات للاختبار بس
 const count = s => { if (useEmu && !s.metadata.fromCache) window.__reads = (window.__reads || 0) + (s.docChanges ? s.docChanges().length : 1) };
@@ -237,12 +237,12 @@ function start() {
     applyCfg(); // الدور أو الصلاحيات ممكن يكونوا تغيروا
   }, () => signOut(auth)));
   unsubs.push(onSnapshot(dc("config", "main"), s => {
-    if (s.exists()) { const d = s.data(); if (Array.isArray(d.channels) && d.channels.length) cfg = { channels: d.channels, doneRule: d.doneRule || "all", hr: d.hr } }
+    if (s.exists()) { const d = s.data(); if (Array.isArray(d.channels) && d.channels.length) cfg = { channels: d.channels, doneRule: d.doneRule || "all", hr: d.hr, buy: d.buy } }
     cfgReady = true; applyCfg();
   }, e => fail("خطأ بتحميل الإعدادات", e)));
   unsubs.push(onSnapshot(col("members"), s => {
     count(s); users = {}; s.docs.forEach(d => users[d.id] = { id: d.id, ...d.data() });
-    drawTasks(); drawMsgs(); drawHr(); if (!dirty) drawAdmin();
+    drawTasks(); drawMsgs(); drawHr(); if (!dirty) drawAdmin(); if (!started) onReady();
   }, e => fail("خطأ بتحميل الأشخاص", e)));
   updateDoc(dc("members", me.uid), { lastSeen: Date.now() }).catch(() => { });
 }
@@ -258,7 +258,7 @@ function syncChannelSubs() {
   for (const k of Object.keys(chanSubs)) if (!want.has(k)) { Object.values(chanSubs[k]).forEach(f => f()); delete chanSubs[k]; delete msgsBy[k]; delete tasksBy[k]; delete openReady[k] }
   for (const k of want) if (!chanSubs[k]) { chanSubs[k] = {}; tasksBy[k] = { open: [], done: [] }; subMsgs(k); subOpen(k) }
   if (ch) subDone(ch);
-  if ($("tasks").classList.contains("on") || $("today").classList.contains("on")) subAllDone();
+  if ($("tasks").classList.contains("on") || $("today").classList.contains("on")) subAllDone(); if ($("buy").classList.contains("on")) subDone(buyDept());
   rebuild(); rebuildTasks();
 }
 function subMsgs(k) {
@@ -281,10 +281,11 @@ function subOpen(k) {
 }
 function subDone(k) {
   if (!chanSubs[k] || chanSubs[k].d) return;
-  chanSubs[k].d = onSnapshot(query(col("tasks"), where("dept", "==", k), where("status", "==", "done"), orderBy("doneAt", "desc"), limit(DONE_PAGE)), s => {
+  chanSubs[k].d = onSnapshot(query(col("tasks"), where("dept", "==", k), where("status", "==", "done"), orderBy("doneAt", "desc"), limit(doneLim[k] || DONE_PAGE)), s => {
     count(s); tasksBy[k].done = s.docs.map(d => ({ id: d.id, ...d.data() })); rebuildTasks();
   }, e => fail("خطأ بتحميل المهام المنجزة " + chName(k), e));
 }
+function moreDone(k) { doneLim[k] = (doneLim[k] || DONE_PAGE) + 40; chanSubs[k]?.d?.(); if (chanSubs[k]) delete chanSubs[k].d; subDone(k) }
 const subAllDone = () => CH.forEach(c => subDone(c[0]));
 // رسالة قديمة مش محمّلة (مثلاً وصلها رد جديد): منجيبها لحالها
 function need(id) {
@@ -301,7 +302,7 @@ function rebuild() {
 function rebuildTasks() { tasks = Object.values(tasksBy).flatMap(x => [...x.open, ...x.done.filter(d => !x.open.some(o => o.id === d.id))]); drawTasks(); drawMsgs(); drawHr(); if ($("search").classList.contains("on")) drawSearch() }
 // أول ما توصل مهام كل الأقسام: منفحص شو الجديد عليي
 function onReady() {
-  if (!CH.length || !CH.every(c => openReady[c[0]])) return;
+  if (!CH.length || !users[me.uid] || !CH.every(c => openReady[c[0]])) return;
   if (!started) {
     started = true;
     // العامل بيفتح لوحة المهام على مهامه إذا عنده مهام
@@ -310,20 +311,23 @@ function onReady() {
   }
   checkMine();
 }
-const myOpen = () => tasks.filter(t => t.whoUid === me.uid && (t.status === "todo" || t.status === "doing") && !isLater(t));
+const openMe = t => t.whoUid === me.uid && (t.status === "todo" || t.status === "doing") && !isLater(t);
+const myOpen = () => tasks.filter(t => openMe(t) && !isBuy(t));
 // تنبيه لما تنعطى مهمة: منتذكر على الجهاز المهام اللي انحكى عنها
 function checkMine() {
   const key = "asg_" + FID + "_" + me.uid, old = ls.get(key, null), known = new Set(old || []);
-  tasks.forEach(t => { if (known.has(t.id) && t.whoUid !== me.uid) known.delete(t.id) });
-  const fresh = myOpen().filter(t => !known.has(t.id));
+  // طلب شراء بدون مسؤول بيوصل لكل واحد معه صلاحية المشتريات
+  const hear = t => openMe(t) || (isBuy(t) && t.status === "todo" && !t.whoUid && amBuyer());
+  tasks.forEach(t => { if (known.has(t.id) && t.whoUid !== me.uid && !(isBuy(t) && !t.whoUid)) known.delete(t.id) });
+  const fresh = tasks.filter(t => hear(t) && !known.has(t.id));
   fresh.forEach(t => known.add(t.id));
   ls.set(key, [...known].slice(-300));
   const tell = old ? fresh.filter(t => (t.editUid || t.byUid) !== me.uid) : [];
   if (!tell.length) return;
   beep();
-  const one = tell.length === 1 ? tell[0] : null;
-  const title = one ? `📌 مهمة جديدة إلك من ${one.editBy || one.by || ""}` : `📌 عندك ${tell.length} مهام جديدة`, body = one ? one.title + (one.due ? " · ⏰ " + one.due : "") : tell.map(t => t.title).join("، ");
-  toast(title, body, () => one ? openTask(one) : showMine()); sysNote(title, body, "task");
+  const one = tell.length === 1 ? tell[0] : null, sh = tell.every(isBuy);
+  const title = sh ? one ? `🛒 طلب شراء ${one.prio >= 3 ? "عاجل" : "جديد"} من ${one.by || ""}` : `🛒 عندك ${tell.length} طلبات شراء جديدة` : one ? `📌 مهمة جديدة إلك من ${one.editBy || one.by || ""}` : `📌 عندك ${tell.length} مهام جديدة`, body = one ? one.title + (sh && one.qty ? `، ${num(one.qty)}${unit(one)}` : "") + (one.due ? " · ⏰ " + one.due : "") : tell.map(t => t.title).join("، ");
+  toast(title, body, () => sh ? one ? goBuy(one) : show("buy") : one ? openTask(one) : showMine()); sysNote(title, body, "task");
 }
 /* ---------- أول مرة على هالجهاز، وحجم الكتابة ---------- */
 const SIZES = [[1, "عادي"], [1.15, "كبير"], [1.3, "أكبر"]];
@@ -339,7 +343,7 @@ function drawTour() {
   $("tourh").textContent = `👋 أهلاً ${me.name}`;
   $("tourb").innerHTML = step(1, "حط التطبيق على شاشة تلفونك", home ? `<p>تمام، صار عندك متل أي تطبيق.</p>` : inst ? `<button type="button" class="btn" data-t="inst">📲 ضيف التطبيق</button>` : ios ? `<p>افتحه من متصفح Safari، اكبس زر المشاركة (مربع فيه سهم لفوق)، وبعدين "إضافة إلى الشاشة الرئيسية". بعدها افتحه من الأيقونة، وإذا طلب منك ادخل اسمك وكلمة السر مرة تانية.</p>` : phone ? `<p>من النقط التلاتة ⋮ فوق، اختار "إضافة إلى الشاشة الرئيسية" أو "تثبيت التطبيق".</p>` : `<p>إنت هلأ على كمبيوتر. افتح نفس الرابط من تلفونك وضيفه على شاشته.</p>`, home) +
     step(2, "اسمح بالتنبيهات", N === "granted" ? `<p>مسموحة. بيوصلك تنبيه طول ما التطبيق مفتوح، حتى لو عم تستعمل شي تاني.</p>` : N === "denied" ? `<p>التنبيهات مسكّرة لهالتطبيق. فيك تفتحها من إعدادات المتصفح.</p>` : N ? `<button type="button" class="btn" data-t="notif">🔔 اسمح بالتنبيهات</button>` : `<p>بتطلعلك بعد ما تضيف التطبيق على الشاشة وتفتحه من الأيقونة.</p>`, N === "granted") +
-    step(3, "هون شغلك", `<ul>${isSup() ? `<li><b>🗓 الحضور:</b> اكبس "الكل حاضر"، وبعدين غيّر بس اللي ما إجا.</li>` : ""}${lvl() >= 3 ? `<li><b>🏭 اليوم:</b> كل شي مهم بالمعمل بشاشة وحدة.</li>` : ""}<li><b>المهام:</b> اكبس "← قيد العمل" لما تبلّش، و${canDone() ? `"← منجزة"` : `"✋ خلصت"`} لما تخلص.</li><li><b>المحادثات:</b> اكتب، أو ابعت صورة 📎 أو صوت 🎤.</li></ul>`) +
+    step(3, "هون شغلك", `<ul>${isSup() ? `<li><b>🗓 الحضور:</b> اكبس "الكل حاضر"، وبعدين غيّر بس اللي ما إجا.</li>` : ""}${lvl() >= 3 ? `<li><b>🏭 اليوم:</b> كل شي مهم بالمعمل بشاشة وحدة.</li>` : ""}<li><b>المهام:</b> اكبس "← قيد العمل" لما تبلّش، و${canDone() ? `"← منجزة"` : `"✋ خلصت"`} لما تخلص.</li><li><b>المحادثات:</b> اكتب، أو ابعت صورة 📎 أو صوت 🎤.</li>${seeDept(buyDept()) ? `<li><b>🛒 المشتريات:</b> اطلب اللي ناقص، وشوف كم وصل منه وكم باقي.</li>` : ""}</ul>`) +
     step(4, "حجم الكتابة", sizeHtml() + `<p>فيك تغيّره بأي وقت من اسمك فوق.</p>`);
 }
 const tourKey = () => "tour_" + me.uid;
@@ -362,10 +366,13 @@ function dayPop() {
   if (ls.get(key, "") === td || document.hidden || document.querySelector(".dlg.on") || document.activeElement?.value) return;
   const mine = myOpen(), late = mine.filter(t => t.due && t.due < td), now = mine.filter(t => t.due === td || (t.showAt === td && !(t.due && t.due < td)));
   const rev = canDone() ? tasks.filter(t => t.status === "doing" && t.reviewAt) : [];
-  if (!late.length && !now.length && !rev.length) return;
+  // تذكير المشتريات: كل يوم مرة، لحد ما يكتمل الطلب
+  const W = amBuyer() ? bWatch() : [], bl = W.filter(bLate), bp = W.filter(t => !bLate(t) && t.eta !== td), bt = amBuyer() ? buys().filter(t => t.status !== "done" && t.eta === td) : [], bn = W.length + bt.length;
+  if (!late.length && !now.length && !rev.length && !bn) return;
   ls.set(key, td);
-  const li = (h, l) => l.length ? `<h4>${h} (${l.length})</h4>` + l.slice(0, 6).map(t => `<button type="button" class="res" data-open="${esc(t.id)}"><b>${esc(t.title)}</b><small>${esc(chName(t.dept))}${t.due ? " · ⏰ " + esc(t.due) : ""}</small></button>`).join("") : "";
-  $("daylist").innerHTML = li("⏰ متأخرة", late) + li("🗓 موعدها اليوم", now) + li("✋ بانتظار تأكيدك", rev);
+  const li = (h, l, f) => l.length ? `<h4>${h} (${l.length})</h4>` + l.slice(0, 6).map(t => `<button type="button" class="res" data-open="${esc(t.id)}"><b>${esc(t.title)}</b><small>${f ? [bLate(t), f(t), t.sup].filter(Boolean).map(esc).join(" · ") : esc(chName(t.dept)) + (t.due ? " · ⏰ " + esc(t.due) : "")}</small></button>`).join("") : "";
+  $("daylist").innerHTML = li("⏰ متأخرة", late) + li("🗓 موعدها اليوم", now) + li("✋ بانتظار تأكيدك", rev) + li("🛒 مشتريات متأخرة", bl, prog) + li("🚚 مشتريات متوقعة اليوم", bt, prog) + li("📦 مشتريات ناقصة، باقي منها", bp, prog);
+  $("dmine").dataset.v = late.length || now.length || !bn ? "" : "buy"; $("dmine").textContent = $("dmine").dataset.v ? "شوف المشتريات" : "شوف مهامي";
   $("ddlg").classList.add("on");
 }
 
@@ -395,11 +402,11 @@ $("fform").onsubmit = async e => {
   newFactoryOps(b, f, n, { uid: me.uid, name: me.name, username: me.username });
   try { await b.commit(); ls.set("fac_" + me.uid, f); ls.set("boot", null); location.reload() } catch (er) { $("ferr").textContent = "ما انعمل: " + (er.message || er) }
 };
-const ACT = { status: "غيّر حالة", done: "✅ علّم تم", reopen: "↩️ رجّع مهمة", del_task: "🗑 حذف مهمة", restore: "♻️ استرجع مهمة", del_msg: "🗑 حذف رسالة", new_task: "📌 مهمة جديدة", edit_task: "✏️ عدّل مهمة", review: "✋ بلّغ إنه خلّص", unreview: "↩️ قال لسا ما خلصت", mach: "🏭 غيّر حالة ماكينة", shift: "🔄 سلّم وردية", shift_edit: "✏️ عدّل تسليم وردية", shift_recv: "✋ استلم وردية", staff_add: "👥 ضاف موظف", staff_edit: "👥 عدّل موظف", staff_del: "👥 حذف موظف", leave_new: "🌴 طلب إجازة", leave_ok: "🌴 وافق على إجازة", leave_no: "🌴 رفض إجازة", leave_x: "🌴 ألغى إجازة", staff_time: "🕗 عدّل وقت دوام", att_edit: "🗓 عدّل حضور يوم مضى", hr_cfg: "⚙️ عدّل إعدادات الموارد البشرية", member_add: "👤 ضاف شخص", member_edit: "⚙️ عدّل صلاحيات", member_off: "⏸ وقّف/فعّل شخص", member_del: "🗑 شال شخص" };
+const ACT = { status: "غيّر حالة", done: "✅ علّم تم", reopen: "↩️ رجّع مهمة", del_task: "🗑 حذف مهمة", restore: "♻️ استرجع مهمة", del_msg: "🗑 حذف رسالة", new_task: "📌 مهمة جديدة", edit_task: "✏️ عدّل مهمة", review: "✋ بلّغ إنه خلّص", unreview: "↩️ قال لسا ما خلصت", mach: "🏭 غيّر حالة ماكينة", shift: "🔄 سلّم وردية", shift_edit: "✏️ عدّل تسليم وردية", shift_recv: "✋ استلم وردية", staff_add: "👥 ضاف موظف", staff_edit: "👥 عدّل موظف", staff_del: "👥 حذف موظف", leave_new: "🌴 طلب إجازة", leave_ok: "🌴 وافق على إجازة", leave_no: "🌴 رفض إجازة", leave_x: "🌴 ألغى إجازة", staff_time: "🕗 عدّل وقت دوام", att_edit: "🗓 عدّل حضور يوم مضى", hr_cfg: "⚙️ عدّل إعدادات الموارد البشرية", buy_new: "🛒 طلب شراء", buy_st: "🛒 المورد والموعد", buy_in: "📦 سجّل استلام", buy_out: "↩️ سجّل مرتجع", buy_rx: "🗑 شطب استلام", buy_price: "💰 كتب سعر", buy_done: "✅ سكّر طلب شراء", buy_x: "✖️ ألغى طلب شراء", buy_cfg: "⚙️ عدّل إعدادات المشتريات", member_add: "👤 ضاف شخص", member_edit: "⚙️ عدّل صلاحيات", member_off: "⏸ وقّف/فعّل شخص", member_del: "🗑 شال شخص" };
 function drawLog() {
   if (!me || lvl() < 3) return;
   const f = $("lfilter").value;
-  const list = logs.filter(l => !f || l.act === f || (f === "del" && /^del_/.test(l.act)) || (f === "hr" && /^(staff|leave|hr|att)_/.test(l.act)));
+  const list = logs.filter(l => !f || l.act === f || (f === "del" && /^del_/.test(l.act)) || (f === "hr" && /^(staff|leave|hr|att)_/.test(l.act)) || (f === "buy" && /^buy_/.test(l.act)));
   $("alog").innerHTML = list.length ? list.slice(0, 100).map(l => `<div class="lrow"><b>${esc(l.who)}</b> ${ACT[l.act] || esc(l.act)}${l.title ? `: <span class="lt">${esc(String(l.title).slice(0, 120))}</span>` : ""}${l.to ? ` ← ${esc(l.to)}` : ""}${l.ch ? ` <small># ${esc(chName(l.ch))}</small>` : ""} <small>${fmt(l.at)}</small>${l.act === "del_task" && l.task ? ` <button class="small" data-restore="${esc(l.task)}" data-prev="${esc(l.prev || "todo")}">♻️ استرجاع</button>` : ""}</div>`).join("") : `<div class="lrow">ما في عمليات لسا.</div>`;
 }
 $("lfilter").onchange = drawLog;
@@ -488,14 +495,14 @@ async function loadFile(id) {
   try {
     const c = await window.caches?.open(IMGS).catch(() => null), hit = await c?.match(imgUrl(id));
     let d = hit ? await hit.text() : "";
-    if (!d) { const s = await getDoc(dc(id.startsWith("note_") ? "attend" : "files", id)); count(s); d = s.data()?.data; if (OKF(d)) c?.put(imgUrl(id), new Response(d)).catch(() => { }) }
-    fileCache[id] = OKF(d) ? d : ""; drawMsgs(); if (id.startsWith("note_")) drawHr();
+    if (!d) { const s = await getDoc(dc(id.startsWith("note_") ? "attend" : id.startsWith("inv_") ? "buyp" : "files", id)); count(s); d = s.data()?.data; if (OKF(d)) c?.put(imgUrl(id), new Response(d)).catch(() => { }) }
+    fileCache[id] = OKF(d) ? d : ""; drawMsgs(); drawBuy(); if (id.startsWith("note_")) drawHr();
   } catch { fileCache[id] = "" }
 }
 // تشغيل الصوت: مشغّل واحد لكل الصفحة، حتى ما يوقف لما ينعاد رسم الرسايل
 const player = new Audio(), play = { id: "", wait: false };
 function blobUrl(d) { const [h, b] = d.split(","), s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return URL.createObjectURL(new Blob([u], { type: h.match(/^data:(audio\/[^;,]+)/)?.[1] || "audio/mp4" })) }
-function playStop() { player.pause(); if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src); const n = play.id.startsWith("note_"); play.id = ""; play.wait = false; drawMsgs(); if (n) drawHr() }
+function playStop() { player.pause(); if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src); const n = play.id.startsWith("note_"); play.id = ""; play.wait = false; drawMsgs(); n ? drawHr() : drawBuy() }
 player.onended = () => { if (!play.wait) playStop() };  // الملف الفاضي اللي بيفتح المشغّل كمان بيخلص، فمنتجاهله
 async function playVoice(id) {
   if (play.id === id) return playStop();
@@ -514,7 +521,8 @@ async function playVoice(id) {
 }
 function badge(m) {
   const t = tasks.find(x => x.msg === m.id);
-  if (!t) return perm("task") ? `<button data-a="mk">📌 حوّلها لمهمة</button>` : "";
+  if (!t) return perm("task") ? `<button data-a="mk">${m.ch === buyDept() ? "🛒 حوّلها لطلب شراء" : "📌 حوّلها لمهمة"}</button>` : "";
+  if (isBuy(t)) return `<span class="badge b-${bst(t)}">${BST[bst(t)]}</span><button data-a="buy" data-id="${esc(t.id)}">🛒 ${prog(t)}</button>`;
   const B = fl(t.dept); let nx = t.status === "todo" ? "doing" : t.status === "doing" ? "done" : ""; if (nx === "done" && !canDone()) nx = "";
   const rv = t.status === "doing" && t.reviewAt;
   if (rv) return `<span class="badge rev">✋ بانتظار التأكيد · ${esc(t.reviewBy)}</span>${nx ? `<button class="mb" data-a="st" data-id="${esc(t.id)}" data-s="done">${B.fin}</button>` : ""}`;
@@ -545,10 +553,11 @@ function drawCh() {
   $("chname").textContent = ch ? "# " + chName(ch) : "ما في أقسام";
   $("unr").innerHTML = tot ? `<span class="dot">${tot}</span>` : "";
   document.title = (tot ? `(${tot}) ` : "") + "تنظيم العمل · " + APP_NAME;
-  const mo = myOpen().length, rv = canDone() ? tasks.filter(t => t.status === "doing" && t.reviewAt).length : 0;
+  const mo = myOpen().length, rv = canDone() ? tasks.filter(t => t.status === "doing" && t.reviewAt && !isBuy(t)).length : 0;
   $("mine").innerHTML = (mo ? `<span class="dot">${mo}</span>` : "") + (rv ? `<span class="dot rev">✋${rv}</span>` : "");
   const w = words(ch);
-  $("txt").placeholder = ch === "purchasing" ? "شو لازم نشتري؟" : w !== W0 ? `اكتب رسالة، أو ${w[0]}…` : "اكتب رسالة…";
+  $("taskbtn").textContent = ch && ch === buyDept() ? "🛒 طلب" : "📌 مهمة";
+  $("txt").placeholder = ch === buyDept() ? "مثلاً: 4 بسطونات" : w !== W0 ? `اكتب رسالة، أو ${w[0]}…` : "اكتب رسالة…";
 }
 function drawPins() {
   const p = msgs.filter(m => m.ch === ch && m.pinned && !m.deleted).sort((a, b) => b.at - a.at);
@@ -569,13 +578,13 @@ function drawMsgs() {
 }
 function tkHtml(x) {
   const t = taskOf(x.key), rs = msgs.filter(m => m.parent === x.key).sort((a, b) => (a.at || 0) - (b.at || 0));
-  return `<div class="m tk" data-id="${esc(x.key)}"><span class="w">📌 مهمة</span><p>${rich(t?.title || x.ttl || "مهمة")}</p><div class="acts2"><button data-a="th">↩️ رد</button>${t ? `<span class="badge ${t.status === "doing" && t.reviewAt ? "rev" : t.status}">${t.status === "doing" && t.reviewAt ? "✋ بانتظار التأكيد" : fl(t.dept)[t.status]}</span>` : ""}</div><div class="reps">${rs.length > 5 ? `<button class="more" data-a="th">عرض كل الردود (${rs.length})</button>` : ""}${rs.slice(-5).map(r => msgHtml(r, true)).join("")}</div></div>`;
+  return `<div class="m tk" data-id="${esc(x.key)}"><span class="w">${t && isBuy(t) ? "🛒 طلب شراء" : "📌 مهمة"}</span><p>${rich(t?.title || x.ttl || "مهمة")}</p><div class="acts2"><button data-a="th">↩️ رد</button>${t && isBuy(t) ? `<span class="badge b-${bst(t)}">${BST[bst(t)]}</span><button data-a="buy" data-id="${esc(t.id)}">🛒 ${prog(t)}</button>` : t ? `<span class="badge ${t.status === "doing" && t.reviewAt ? "rev" : t.status}">${t.status === "doing" && t.reviewAt ? "✋ بانتظار التأكيد" : fl(t.dept)[t.status]}</span>` : ""}</div><div class="reps">${rs.length > 5 ? `<button class="more" data-a="th">عرض كل الردود (${rs.length})</button>` : ""}${rs.slice(-5).map(r => msgHtml(r, true)).join("")}</div></div>`;
 }
 function drawThread() {
   if (!openT) return;
   const p = openT.startsWith("t_") ? null : msgs.find(m => m.id === openT), t = taskOf(openT), r = msgs.filter(m => m.parent === openT).sort((a, b) => a.at - b.at);
   $("tparent").innerHTML = t ? cardHtml(t, true) + (p ? fileHtml(p) : "") : p ? `<b>${esc(p.who)}:</b> ${p.text ? rich(p.text) : ""}${fileHtml(p)}` : `<b>${esc(r.find(m => m.ttl)?.ttl || "جاري التحميل…")}</b>`;
-  $("thead").textContent = t ? "📌 المهمة والردود" : "الردود";
+  $("thead").textContent = t ? isBuy(t) ? "🛒 الطلب والردود" : "📌 المهمة والردود" : "الردود";
   const box = $("tmsgs"), near = box.scrollHeight - box.scrollTop - box.clientHeight < 150;
   box.innerHTML = r.length ? r.map(m => msgHtml(m, true)).join("") : `<div class="empty">ما في ردود لسا.${t ? " اكتب سؤال أو ابعت صورة عن هالمهمة." : ""}</div>`;
   if (near || drawThread.last !== openT) { box.scrollTop = box.scrollHeight; drawThread.last = openT }
@@ -603,6 +612,7 @@ const openTask = t => openKey(keyOf(t), t.dept);
 
 /* ================= المهام ================= */
 function cardHtml(t, inThread) {
+  if (isBuy(t)) return buyCard(t, inThread);
   const s = t.status, td = today(), later = isLater(t), rv = s === "doing" && t.reviewAt;
   // المهمة بتمشي لقدام بس: مطلوب ← قيد العمل ← منجزة. المنجزة مقفولة
   const moves = later ? [] : s === "todo" ? [ST[1]] : s === "doing" && canDone() ? [ST[2]] : [];
@@ -619,8 +629,9 @@ function drawTasks() {
   $("fwho").innerHTML = `<option value="">كل المهام</option><option value="me">مهامي أنا</option><option value="none">بدون مسؤول</option><option value="rev">✋ بانتظار التأكيد</option>` + us.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join("");
   if (![...$("fwho").options].some(o => o.value === fw)) fw = "";
   $("fwho").value = fw;
-  const inDept = tasks.filter(t => seeDept(t.dept) && (!fd || t.dept === fd)), openNow = inDept.filter(t => t.status !== "done" && !isLater(t));
+  const inDept = tasks.filter(t => seeDept(t.dept) && !isBuy(t) && (!fd || t.dept === fd)), openNow = inDept.filter(t => t.status !== "done" && !isLater(t));
   const pick = (t, w) => !w || (w === "me" ? t.whoUid === me.uid : w === "none" ? !t.whoUid : w === "rev" ? t.status === "doing" && !!t.reviewAt : t.whoUid === w);
+  const nb = !fd || fd === buyDept() ? buys().filter(t => t.status !== "done").length : 0; $("tobuy").hidden = !nb; $("tobuy").textContent = `🛒 طلبات الشراء المفتوحة (${nb}) بتاب المشتريات ←`;
   $("tchips").innerHTML = [["me", "مهامي"], ["none", "بدون مسؤول"], ["rev", "✋ للتأكيد"], ["", "الكل"]].map(([w, l]) => { const n = openNow.filter(t => pick(t, w)).length; return `<button type="button" data-w="${w}" aria-pressed="${fw === w}">${l}${n ? ` <i>${n}</i>` : ""}</button>` }).join("");
   const all = inDept.filter(t => pick(t, fw));
   // المهام المجدولة بتضل مخفية لحد تاريخها، وبعدين بتطلع لحالها بـ "مطلوب"
@@ -643,7 +654,8 @@ function fillWho(dept, cur) {
 const isLater = t => t.status === "todo" && !!t.showAt && t.showAt > today();
 function req(m) {
   const w = mentions(m.text || "")[0];
-  return { kind: m.ch === "purchasing" ? "buy" : "req", msg: m.id, title: label(m), dept: m.ch, prio: m.ch === "machines" ? 3 : 2, who: w?.name || "", whoUid: w?.id || "", due: "", status: "todo", by: m.who, byUid: me.uid, at: Date.now() };
+  if (m.ch === buyDept()) { const o = officers(), k = w || (o.length === 1 ? o[0] : null), p = buyParse(label(m)); return { kind: "buy", msg: m.id, ...p, cat: "", forD: ls.get(forKey(), ""), why: "", note: "", ...(m.fileId ? { fileId: m.fileId, vs: m.vs || 0 } : {}), dept: m.ch, prio: 1, who: k?.name || "", whoUid: k?.id || "", due: "", status: "todo", by: m.who, byUid: me.uid, at: Date.now() } }
+  return { kind: "req", msg: m.id, title: label(m), dept: m.ch, prio: m.ch === "machines" ? 3 : 2, who: w?.name || "", whoUid: w?.id || "", due: "", status: "todo", by: m.who, byUid: me.uid, at: Date.now() };
 }
 async function setStatus(id, s) {
   const t = tasks.find(x => x.id === id) || {}, p = { status: s };
@@ -702,7 +714,7 @@ let staff = [], priv = {}, att = {}, lvNew = [], lvYear = [], lvMine = [], pins 
 const hrSubs = {}, hrOk = {};
 const hrCan = k => perm(k);
 const hrCfg = () => { const h = cfg.hr || {}; return { off: Array.isArray(h.off) ? h.off : [5], l1: h.l1 ?? 14, l2: h.l2 ?? 21, l3: h.l3 ?? 30, sh: h.sh?.length ? h.sh : SHD, gr: h.gr ?? 10, hol: h.hol || [], ph: h.ph !== false } };
-function hrOff() { Object.keys(hrSubs).forEach(k => { hrSubs[k].off(); delete hrSubs[k]; delete hrOk[k] }); staff = []; priv = {}; att = {}; lvNew = []; lvYear = []; lvMine = []; pins = {}; myP = []; mySt = null; mineAsked = false; hrSeg = hrDay = ""; attView = "day"; hrLeft = false; supBack = 0; supGrp = null; noteFor = ""; tatt = {}; todMore.clear() }
+function hrOff() { Object.keys(hrSubs).forEach(k => { hrSubs[k].off(); delete hrSubs[k]; delete hrOk[k] }); staff = []; priv = {}; att = {}; lvNew = []; lvYear = []; lvMine = []; pins = {}; myP = []; mySt = null; mineAsked = false; hrSeg = hrDay = ""; attView = "day"; hrLeft = false; supBack = 0; supGrp = null; noteFor = ""; tatt = {}; todMore.clear(); prices = {}; bf = ""; bAll = false; bOpen.clear(); bLog.clear() }
 // شاشة الباب اختيارية: طالما ما في حساب إلها، ما منعرض أي شي بيخصها
 const gateOn = () => Object.values(users).some(u => u.active && u.role < 3 && u.perms?.gate === true);
 // اشتراك واحد لكل نوع. إذا تغيّر المفتاح (شهر أو سنة) منبدّله
@@ -760,7 +772,7 @@ function subMine() {
 const hrSegs = () => [hrCan("hr") && ["main", "📊 الرئيسية"], hrCan("hr") && ["att", "🗓 الدوام"], hrCan("hr") && ["staff", "👥 الموظفين"], hrCan("hr") && ["leave", "🌴 الإجازات"], mySt && ["my", gateOn() ? "🙋 دوامي" : "🌴 إجازاتي"]].filter(Boolean);
 let hrForce = false;
 function drawHr() {
-  if (!me) return; drawAtt(); drawToday(); const segs = hrSegs(), only = segs.length === 1 && segs[0][0] === "my"; $("hrtab").hidden = !segs.length;
+  if (!me) return; drawAtt(); drawToday(); drawBuy(); const segs = hrSegs(), only = segs.length === 1 && segs[0][0] === "my"; $("hrtab").hidden = !segs.length;
   const own = gateOn() ? "دوامي" : "إجازاتي"; $("hrlg").textContent = only ? own : "الموارد البشرية"; $("hrsm").textContent = only ? own : "الموظفين"; $("hrn").innerHTML = lvNew.length ? `<span class="dot">${lvNew.length}</span>` : "";
   const on = $("hr").classList.contains("on"); if (!segs.length) { ["stdlg", "lvdlg", "tmdlg"].forEach(i => $(i).classList.remove("on")); if (on) show("chats"); return } if (!on) return;
   if (!segs.some(s => s[0] === hrSeg)) hrSeg = segs[0][0];
@@ -1105,22 +1117,25 @@ async function backup(months) {
   const td = today(), n0 = dOf(td), from = months ? iso(new Date(n0.getFullYear(), n0.getMonth() - months + 1, 1, 12)) : "", t0 = from ? new Date(+from.slice(0, 4), from.slice(5, 7) - 1, 1).getTime() : 0;
   const all = (c, ...q) => getDocsFromServer(query(col(c), ...q)).then(s => { count(s); return s.docs.map(d => ({ id: d.id, ...d.data() })) }), soft = p => p.catch(e => { if (/permission/i.test(e.code || "")) return null; throw e });
   const recent = c => all(c, where("at", ">=", t0), orderBy("at", "desc"), limit(XMAX));
-  const [T0, M, S0, P0, A0, L0] = await Promise.all([recent("tasks"), recent("messages"), soft(all("staff")), soft(all("staffp")), soft(all("attend", where("day", ">=", from || "2000"), where("day", "<", "a"), orderBy("day"), limit(XMAX))), soft(all("leaves"))]);
+  const [T0, M, S0, P0, A0, L0, Z0] = await Promise.all([recent("tasks"), recent("messages"), soft(all("staff")), soft(all("staffp")), soft(all("attend", where("day", ">=", from || "2000"), where("day", "<", "a"), orderBy("day"), limit(XMAX))), soft(all("leaves")), soft(all("buyp", orderBy("at", "desc"), limit(XMAX)))]);
   // المهام المفتوحة بتدخل كلها، حتى لو انعملت قبل المدة المختارة
   const T = [...T0, ...tasks.filter(t => (t.status === "todo" || t.status === "doing") && !T0.some(x => x.id === t.id))];
+  const G = T.filter(t => isBuy(t) && t.status !== "deleted"), Z = Object.fromEntries((Z0 || []).map(x => [x.id, x])), plain = s => s.replace(/^\S+ /, "");
   const dt = ms => ms ? iso(new Date(ms)) + " " + hm(ms) : "", stt = t => t.status === "deleted" ? "محذوفة" : isLater(t) ? "مجدولة" : t.status === "doing" && t.reviewAt ? "بانتظار التأكيد" : words(t.dept)[SI[t.status]] || "", mx = new Map(M.map(m => [m.id, m])), tx = new Map(T.map(t => [t.id, t]));
   const S = S0 || [], priv = Object.fromEntries((P0 || []).map(x => [x.id, x])), A1 = A0 || [], L = (L0 || []).filter(v => !from || v.to >= from), sn = id => S.find(x => x.id === id), K = q => isAbs(q) ? "غايب" : ATT[q]?.[1] || "";
   const sheets = [
-    ["المهام", [["المهمة", "القسم", "الحالة", "الأولوية", "المسؤول", "آخر موعد", "بتظهر بتاريخ", "التكرار", "طلبها", "تاريخ الطلب", "بلّش فيها", "وقت البداية", "أنهاها", "وقت الإنهاء", "حذفها"], ...T.map(t => [t.title, chName(t.dept), stt(t), PR[t.prio] || "", t.who || "", t.due || "", t.showAt || "", REP[t.rep] || "", t.by || "", dt(t.at), t.startBy || "", dt(t.startAt), t.doneBy || "", dt(t.doneAt), t.deletedBy || ""])]],
+    ["المهام", [["المهمة", "القسم", "الحالة", "الأولوية", "المسؤول", "آخر موعد", "بتظهر بتاريخ", "التكرار", "طلبها", "تاريخ الطلب", "بلّش فيها", "وقت البداية", "أنهاها", "وقت الإنهاء", "حذفها"], ...T.filter(t => !G.includes(t)).map(t => [t.title, chName(t.dept), stt(t), PR[t.prio] || "", t.who || "", t.due || "", t.showAt || "", REP[t.rep] || "", t.by || "", dt(t.at), t.startBy || "", dt(t.startAt), t.doneBy || "", dt(t.doneAt), t.deletedBy || ""])]],
+    ["المشتريات", [["البند", "الفئة", "العدد", "الوحدة", "وصل", "باقي", "الحالة", "عاجل", "لقسم", "السبب أو الماكينة", "ملاحظات", "طلبها", "تاريخ الطلب", "المورد", "موعد الباقي", "تسكّر", "سكّره"], ...G.map(t => [t.title, t.cat || "", t.qty || "", t.unit || "", got(t), t.qty ? left(t) : "", plain(BST[bst(t)]), t.prio >= 3 ? "عاجل" : "", t.forD || "", t.why || "", t.note || "", t.by || "", dt(t.at), [...new Set([t.sup, ...rcs(t).map(r => r.x ? "" : r.sup)].filter(Boolean))].join("، "), t.status === "done" ? "" : t.eta || "", dt(t.doneAt), t.doneBy || ""])]],
+    ["استلام المشتريات", [["الوقت", "البند", "العدد", "النوع", "المورد", "مين استلم", "سجّلها", "ملاحظة", "السعر", "العملة"], ...G.flatMap(t => rcs(t).map(r => [dt(r.at), t.title, r.q, r.x ? "مشطوب، شطبه " + r.x : r.q < 0 ? "مرتجع" + (r.why ? "، " + r.why : "") : "استلام", r.sup || "", r.who || "", r.by, r.n || "", Z[r.id]?.price || "", Z[r.id]?.price ? Z[r.id].cur : ""]))]],
     ["الرسائل", [["الوقت", "القسم", "مين كتب", "الرسالة", "رد على"], ...M.map(m => [dt(m.at), chName(m.ch), m.who, m.deleted ? "محذوفة" : label(m), !m.parent ? "" : m.parent.startsWith("t_") ? m.ttl || tx.get(m.parent.slice(2))?.title || "مهمة" : (x => !x ? "رسالة أقدم" : x.deleted ? "رسالة محذوفة" : label(x).slice(0, 200))(mx.get(m.parent))])]],
     ["حسابات التطبيق", [["الاسم", "اليوزر نيم", "الدور", "الحالة"], ...Object.values(users).map(u => [u.name, u.username, RL[u.role] || "", u.active ? "فعّال" : "موقوف"])]]
   ];
-  if (S0 && P0 && A0 && L0) sheets.splice(2, 0,
+  if (S0 && P0 && A0 && L0) sheets.splice(4, 0,
     ["الموظفين", [["الاسم", "الوظيفة", "القسم", "الموبايل", "تاريخ البدء", "نهاية العقد", "ملاحظة", "الحالة"], ...sortSt([...S]).map(x => [x.name, x.job || "", x.grp || "", priv[x.id]?.phone || "", x.start || "", priv[x.id]?.end || "", priv[x.id]?.note || "", x.on === false ? "ترك العمل " + (x.left || "") : "عم يشتغل"])]],
     ["الدوام", [["التاريخ", "اليوم", "الموظف", "القسم", "الحالة", "الغياب", "السبب", "دخول", "خروج"], ...A1.flatMap(D => Object.entries(D.m || {}).filter(([id, q]) => K(q) && sn(id)).map(([id, q]) => [D.day, WD[dOf(D.day).getDay()], sn(id).name, sn(id).grp || "", K(q), q === "a" ? "ما تحدد" : ABS[q] || "", D.n?.[id] || "", D.t?.[id]?.i ? hm(D.t[id].i) : "", D.t?.[id]?.o ? hm(D.t[id].o) : ""]))]],
     ["ملاحظات المشرف", [["التاريخ", "الموظف", "الملاحظة", "كتبها"], ...A1.flatMap(D => notesOf(D).map(n => [D.day, n.s ? sn(n.s)?.name || "موظف" : "اليوم كله", noteTxt(n), n.by || ""]))]],
     ["الإجازات", [["الموظف", "النوع", "من", "لـ", "عدد الأيام", "الحالة", "مين قرر", "ملاحظة"], ...L.sort((a, b) => b.from.localeCompare(a.from)).map(v => [v.name, LV[v.type] || "", v.from, v.to, v.days, (LVS[v.status] || "").replace(/^\S+ (?=.)/, m => /[\u0600-\u06ff]/.test(m) ? m : ""), v.decBy || "", v.note || ""])]]);
-  return { blob: xlsxAll(sheets), txt: `${T.length} مهمة، ${M.length} رسالة${S0 ? `، ${S.length} موظف` : ""}`, cut: [T0, M, A1].some(l => l.length >= XMAX), hr: !!(S0 && P0 && A0 && L0) };
+  return { blob: xlsxAll(sheets), txt: `${T.length - G.length} مهمة، ${G.length} طلب شراء، ${M.length} رسالة${S0 ? `، ${S.length} موظف` : ""}`, cut: [T0, M, A1].some(l => l.length >= XMAX), hr: !!(S0 && P0 && A0 && L0) };
 }
 $("xper").onchange = () => { xfile = null; $("xgo").textContent = "⬇️ جهّز الملف"; $("xst").textContent = "" };
 $("xgo").onclick = async () => {
@@ -1217,14 +1232,14 @@ $("gfull").onclick = () => document.documentElement.requestFullscreen?.().catch(
 let tatt = {}; const todMore = new Set();
 const nDays = n => n === 1 ? "يوم" : n === 2 ? "يومين" : n <= 10 ? n + " أيام" : n + " يوم";
 function drawToday() {
-  const mgr = lvl() >= 3, on = $("today").classList.contains("on"); $("todtab").hidden = !mgr; document.querySelector("nav.tabs").classList.toggle("mgr", mgr);
+  const mgr = lvl() >= 3, on = $("today").classList.contains("on"); $("todtab").hidden = !mgr;
   if (!on) return; if (!mgr) return show("chats");
   const td = today(), y = addDays(td, -1), d = dOf(td), d0 = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   hrSub("staff", FID, col("staff"), l => staff = l); hrSub("tday", FID + td, query(col("attend"), where("day", "in", [y, td])), l => tatt = Object.fromEntries(l.map(x => [x.id, x])));
   // المهام
-  const open = tasks.filter(t => seeDept(t.dept) && (t.status === "todo" || t.status === "doing") && !isLater(t)), rev = open.filter(t => t.status === "doing" && t.reviewAt).sort((a, b) => a.reviewAt - b.reviewAt);
+  const open = tasks.filter(t => seeDept(t.dept) && !isBuy(t) && (t.status === "todo" || t.status === "doing") && !isLater(t)), rev = open.filter(t => t.status === "doing" && t.reviewAt).sort((a, b) => a.reviewAt - b.reviewAt);
   const late = open.filter(t => t.due && t.due < td && !rev.includes(t)).sort((a, b) => a.due.localeCompare(b.due)), now = open.filter(t => t.due === td && !rev.includes(t)).sort((a, b) => b.prio - a.prio), none = open.filter(t => !t.whoUid).length;
-  const done = tasks.filter(t => t.status === "done" && t.doneAt >= d0).sort((a, b) => b.doneAt - a.doneAt), full = CH.some(c => done.filter(t => t.dept === c[0]).length >= DONE_PAGE);
+  const done = tasks.filter(t => t.status === "done" && !isBuy(t) && t.doneAt >= d0).sort((a, b) => b.doneAt - a.doneAt), full = CH.some(c => done.filter(t => t.dept === c[0]).length >= DONE_PAGE);
   const row = (t, s) => `<button type="button" class="res" data-task="${esc(t.id)}"><b>${esc(t.title)}</b><small>${[esc(chName(t.dept)), t.who ? "👤 " + esc(t.who) : "👤 بدون مسؤول", s].filter(Boolean).join(" · ")}</small></button>`;
   const list = (k, h, l, f) => l.length ? `<h3 class="ph">${h} (${l.length})</h3>${(todMore.has(k) ? l : l.slice(0, 5)).map(f).join("")}${l.length > 5 && !todMore.has(k) ? `<button type="button" class="ghost" data-more="${k}">عرض الكل (${l.length})</button>` : ""}` : "";
   // الحضور
@@ -1234,11 +1249,15 @@ function drawToday() {
   const att0 = err ? `<p>ما قدرت أفتح بيانات الحضور. تأكد إنك نشرت القواعد (Rules) بـ Firebase.</p><button type="button" class="ghost" data-retry="1">🔄 جرّب مرة تانية</button>` : !ready ? `<p>⏳ جاري التحميل…</p>` : !staff.length ? `<p>ما في موظفين لسا.</p><button type="button" class="ghost" data-hr="staff">👥 ضيف الموظفين</button>`
     : `${isOff(td) ? `<p>اليوم عطلة.</p>` : ""}${un === W.length ? (isOff(td) ? "" : `<p class="askl">لسا ما انسجّل حضور اليوم.</p>`) : `<p><b>${here}</b> حاضر من ${W.length}${un ? `، وباقي ${un} ما انسجّلوا` : ""}</p>`}${line("❌ غايب", ab, x => `${esc(x.name)} <small>(${esc(why(x))})</small>`)}${line("⏰ متأخر", lt)}${line("🌴 إجازة", vac)}${yh + yab ? `<p class="mu">مبارح: ${yh} حاضر${yab ? `، ${yab} غايب` : ""}</p>` : ""}<button type="button" class="ghost" data-hr="att">🗓 افتح الدوام</button>`;
   const notes = k => { const l = notesOf(tatt[k]).map(x => x.s ? { ...x, x: `${stName(x.s) || "موظف"}: ${x.x || ""}` } : x); return l.length ? `<h3 class="ph">📝 ملاحظات المشرف ${k === td ? "اليوم" : "مبارح"} (${l.length})</h3>${notesHtml(l, true)}` : "" };
+  // المشتريات: الناقص والمتأخر أول شي
+  const bo = buys().filter(t => t.status !== "done"), bw = bWatch(), bnw = bo.filter(t => bst(t) === "new").length, bPart = bw.filter(t => ["part", "full"].includes(bst(t))).length, bLt = bw.filter(bLate).length;
+  const buy0 = !bo.length ? "" : `<h3 class="ph">🛒 المشتريات (${bo.length})</h3><p class="okl">${[[bLt, "متأخر"], [bPart, "ناقص"], [bnw, "جديد"]].filter(x => x[0]).map(x => `<b>${x[0]}</b> ${x[1]}`).join(" · ") || "كلها قيد الشراء"}</p>${(todMore.has("buy") ? bw : bw.slice(0, 5)).map(t => `<button type="button" class="res" data-task="${esc(t.id)}"><b>${esc(t.title)}</b><small>${esc(prog(t))}${bLate(t) ? ` · <span class="bad">${bLate(t)}</span>` : ""}${t.sup ? " · 🏪 " + esc(t.sup) : ""}</small></button>`).join("")}${bw.length > 5 && !todMore.has("buy") ? `<button type="button" class="ghost" data-more="buy">عرض الكل (${bw.length})</button>` : ""}<button type="button" class="ghost" data-bt="1">🛒 افتح المشتريات</button>`;
   $("todbody").innerHTML = `<p class="okl">${WD[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}</p>
   ${kpi([[ready && W.length && un < W.length ? `${here}/${W.length}` : "·", "حاضر"], [late.length, "متأخرة", late.length ? "bad" : ""], [rev.length, "ناطرة تأكيد"], [done.length + (full ? "+" : ""), "خلصت اليوم"]])}
   ${lvNew.length ? `<button type="button" class="res al" data-hr="leave"><span>🌴</span><span><b>${lvNew.length === 1 ? "طلب إجازة" : lvNew.length + " طلبات إجازة"} بانتظار موافقتك</b><small>${lvNew.map(v => esc(v.name)).join("، ")}</small></span></button>` : ""}
   ${list("rev", "✋ ناطرة تأكيدك", rev, t => cardHtml(t))}
   <h3 class="ph">🗓 الحضور</h3><div class="pcard tod">${att0}</div>${notes(td)}${notes(y)}
+  ${buy0}
   ${list("late", "⏰ مهام متأخرة", late, t => row(t, `<span class="bad">متأخرة ${nDays(dayDiff(t.due, td))}</span>`))}
   ${list("now", "📌 موعدها اليوم", now, t => row(t, t.status === "doing" ? "⏳ عم تنعمل" : ""))}
   ${none ? `<button type="button" class="res al" data-none="1"><span>👤</span><span><b>${none === 1 ? "مهمة وحدة بدون مسؤول" : none <= 10 ? none + " مهام بدون مسؤول" : none + " مهمة بدون مسؤول"}</b><small>اكبس لتشوفها وتحدد المسؤول</small></span></button>` : ""}
@@ -1251,9 +1270,236 @@ $("todbody").onclick = e => {
   if (d.a === "play") return playVoice(d.f);
   if (d.more) { todMore.add(d.more); return drawToday() }
   if (d.retry) { ["staff", "tday"].forEach(k => { if (hrSubs[k]?.err) { hrSubs[k].off(); delete hrSubs[k] } }); return drawToday() }
+  if (d.bt) return show("buy");
   if (d.none) { $("fdept").value = ""; $("fwho").value = "none"; show("tasks"); return drawTasks() }
   if (d.hr) { hrSeg = d.hr; if (d.hr === "att") { attView = "day"; hrDay = today() } hrForce = true; return show("hr") }
-  if (d.task) { const t = tasks.find(x => x.id === d.task); if (t) openTask(t) }
+  if (d.task) { const t = tasks.find(x => x.id === d.task); if (t) isBuy(t) ? goBuy(t) : openTask(t) }
+};
+
+/* ================= المشتريات ================= */
+// طلب الشراء مهمة بقسم المشتريات، ومعها: qty العدد، unit الوحدة، cat الفئة، forD لأي قسم، why السبب أو الماكينة، note ملاحظة، fileId صورة القطعة
+// rc = سجل الاستلام {رقم: {q العدد (بالناقص = مرتجع)، by, uid, at، sup المورد، who مين استلم، n ملاحظة، f صورة، x = انشطبت}}
+// الواصل هو مجموع السجل مش رقم لحاله، فإذا سجّل شخصين بنفس الوقت أو بدون نت ما بيضيع شي
+// sup وeta = المورد وموعد اللي لسا ما وصل. end: "s" = انسكّر ناقص، "x" = ملغى
+// buyp/{رقم الاستلام}: السعر والفاتورة. لحالهم حتى ما يقدر يقراهم غير المدير ومسؤول المشتريات
+const CATS = ["قطع غيار", "مواد أولية", "تغليف وكرتون", "زيوت وشحوم", "كهرباء", "عدة وأدوات", "نظافة وسلامة", "مكتب", "غير هيك"];
+const UNITS = ["قطعة", "كيلو", "طن", "متر", "ليتر", "علبة", "كرتونة", "كيس", "رول", "طقم"], CUR = ["$", "ل.س", "د.أ"];
+const BST = { new: "🆕 جديد", go: "⏳ قيد الشراء", part: "📦 وصل جزء", full: "📦 وصل كله", ok: "✅ اكتمل", s: "✅ انسكّر ناقص", x: "✖️ ملغى" };
+const RWHY = ["خربانة", "غلط", "زيادة", "سبب تاني"];
+let prices = {}, bf = "", bAll = false, bId = "", bUrg = 1, bq = null, bFl = ""; const bOpen = new Set(), bLog = new Set();
+const buyCfg = () => { const b = cfg.buy || {}; return { dept: b.dept || "purchasing", u: b.u ?? 1, n: b.n ?? 7, cats: b.cats?.length ? b.cats : CATS } };
+const buyDept = () => buyCfg().dept;
+// المهام العادية بقسم المشتريات (kind = task) والمتكررة والمجدولة بتضل على لوحة المهام
+const isBuy = t => t.dept === buyDept() && t.kind !== "task" && !t.rep && !isLater(t);
+const canRc = () => perm("buy") || perm("done"), canEditB = t => t.status !== "done" && (canEdit(t) || perm("buy"));
+const officers = () => activeUsers().filter(u => u.role < 3 && permOf(u, "buy") && userSees(u, buyDept()));
+// التذكير بيروح لمسؤول المشتريات. إذا ما في حدا محدد، بيروح للمدير
+const amBuyer = () => perm("buy") && (lvl() < 3 || (!!users[me.uid] && !officers().length));
+const n3 = x => Math.round(x * 1000) / 1000, num = n => (+n || 0).toLocaleString("en-US", { maximumFractionDigits: 3 });
+// رقم مكتوب بأي شكل: 4 أو ٤ أو 2.5 أو 1,500,000
+function pnum(s) {
+  let t = digits(s).replace(/[٬\s]/g, "").replace(/،/g, ",").replace("٫", ".");
+  t = /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t) ? t.replace(/,/g, "") : t.replace(",", "."); return /^(\d+\.?\d*|\.\d+)$/.test(t) ? n3(+t) : NaN;
+}
+const rcs = t => Object.entries(t.rc || {}).map(([id, r]) => ({ id, ...r })).sort((a, b) => a.at - b.at);
+const got = t => n3(rcs(t).reduce((s, r) => s + (r.x ? 0 : r.q), 0)), left = t => t.qty ? Math.max(0, n3(t.qty - got(t))) : 0, unit = t => t.unit && t.unit !== "قطعة" ? " " + t.unit : "";
+function bst(t) { const g = got(t); return t.status === "done" ? { x: "x", s: "s" }[t.end] || "ok" : g > 0 ? t.qty && g >= t.qty ? "full" : "part" : t.status === "doing" ? "go" : "new" }
+function prog(t) {
+  const g = got(t), any = rcs(t).some(r => !r.x), l = left(t);
+  if (!t.qty) return any ? `وصل ${num(g)}${unit(t)}${t.status === "done" ? "" : "، ولسا في باقي"}` : "العدد مش محدد";
+  return any ? `وصل ${num(g)} من ${num(t.qty)}${unit(t)}${l ? `، باقي ${num(l)}` : ""}` : `العدد: ${num(t.qty)}${unit(t)}`;
+}
+const dm = s => `${+s.slice(8)}/${+s.slice(5, 7)}`;
+// بدو متابعة: فات موعد وصوله، أو ما في موعد وما صار عليه أي حركة (العاجل يوم، والعادي أسبوع، والمدير بيغيّرهم)
+const bMove = t => Math.max(t.at || 0, t.startAt || 0, t.buyAt || 0, ...rcs(t).map(r => r.xAt || r.at));
+function bLate(t) {
+  if (t.status === "done" || bst(t) === "full") return ""; const td = today();
+  if (t.eta) return t.eta < td ? `فات موعد وصوله من ${nDays(dayDiff(t.eta, td))}` : "";
+  const c = buyCfg(), lim = t.prio >= 3 ? c.u : c.n, ms = Date.now() - bMove(t); return lim && ms >= lim * 864e5 ? `بدون حركة من ${nDays(Math.floor(ms / 864e5))}` : "";
+}
+const buys = () => seeDept(buyDept()) ? tasks.filter(isBuy) : [], bSort = (a, b) => (b.prio >= 3) - (a.prio >= 3) || (a.at || 0) - (b.at || 0);
+// ناقصة أو متأخرة أو وصلت كلها وناطرة تتسكّر
+const bWatch = () => buys().filter(t => t.status !== "done" && (bLate(t) || ["part", "full"].includes(bst(t)))).sort((a, b) => !!bLate(b) - !!bLate(a) || bSort(a, b));
+const money = t => { const m = {}; rcs(t).forEach(r => { const p = prices[r.id]; if (p && !r.x && p.price) m[p.cur] = n3((m[p.cur] || 0) + p.price) }); return Object.entries(m).map(([c, n]) => `${num(n)} ${c}`).join(" + ") };
+const bPhoto = (id, vs, auto) => !id ? "" : vs || auto || fileCache[id] ? `<div class="bph">${fileHtml({ fileId: id, vs })}</div>` : `<button type="button" class="lnk" data-a="img" data-f="${esc(id)}">📷 الصورة</button>`;
+function rcRow(t, r) {
+  const p = prices[r.id], pv = perm("buy"), own = canRc() && t.end !== "x" && !r.x && (r.uid === me.uid || pv), b = (k, l) => `<button type="button" class="lnk" data-id="${esc(t.id)}" data-bb="${k}" data-r="${esc(r.id)}">${l}</button>`;
+  return `<div class="rcr ${r.x ? "x" : r.q < 0 ? "out" : ""}"><b>${r.q < 0 ? `↩️ رجع ${num(-r.q)}` : `📦 وصل ${num(r.q)}`}${unit(t)}</b> <small>${fmt(r.at)}</small>
+  <div>${[r.sup && "🏪 " + esc(r.sup), r.why && esc(r.why), r.who && "استلمها " + esc(r.who), "سجّلها " + esc(r.by), r.x && "شطبها " + esc(r.x)].filter(Boolean).join(" · ")}</div>${r.n ? `<div>📝 ${esc(r.n)}</div>` : ""}${pv && p?.price ? `<div>💰 ${num(p.price)} ${esc(p.cur)}${r.q > 1 ? ` <small>(الواحد ${num(p.price / r.q)})</small>` : ""}</div>` : ""}
+  <div class="bl">${bPhoto(r.f, r.vs)}${pv && p?.inv ? `<button type="button" class="lnk" data-a="img" data-f="${esc(p.inv)}">🧾 الفاتورة</button>` : ""}${pv && !r.x && r.q > 0 ? b("pr", p ? "✏️ السعر والفاتورة" : "+ السعر والفاتورة") : ""}${own ? b("rx", "🗑 شطب") : ""}</div></div>`;
+}
+function buyCard(t, inThread) {
+  const s = bst(t), L = bLate(t), id = esc(t.id), fin = t.status === "done", l = rcs(t), g = got(t), can = canRc(), more = bOpen.has(t.id), w = t.qty ? Math.min(100, Math.max(0, Math.round(100 * g / t.qty))) : 0, ds = can && !fin;
+  const B = (k, x, c = "") => `<button type="button" class="${c}" data-id="${id}" data-bb="${k}">${x}</button>`, n = inThread ? 0 : msgs.filter(m => m.parent === keyOf(t) && !m.deleted).length, sups = [...new Set([...(fin ? [] : [t.sup]), ...l.filter(r => !r.x).map(r => r.sup)].filter(Boolean))], cash = perm("buy") ? money(t) : "";
+  const ex = [ds && s !== "new" && B("st", "🚚 المورد والموعد"), can && t.end !== "x" && g > 0 && B("out", "↩️ مرتجع"), ds && s === "part" && B("cl", "✅ سكّر بدون الباقي"), canEditB(t) && B("ed", "✏️ تعديل"), !fin && g <= 0 && (can || t.byUid === me.uid) && B("x", "✖️ إلغاء الطلب"), (fin ? owner : lvl() >= 3) && !inThread && `<button type="button" data-id="${id}" data-del="1">🗑 حذف</button>`].filter(Boolean);
+  return `<div class="card buy ${s}${L ? " lt" : ""}${bFl === t.id && !inThread ? " flash" : ""}" data-buy="${id}"><div class="bt"><b>${rich(t.title)}</b>${t.prio >= 3 ? `<span class="badge">عاجل</span>` : ""}<span class="bs">${BST[s]}</span></div>
+  <div class="bp">${prog(t)}</div>${t.qty && l.some(r => !r.x) ? `<div class="bbar"><i style="width:${w}%"></i></div>` : ""}${L ? `<div class="bad">⏰ ${L}</div>` : ""}
+  <div class="meta">${[t.cat && "🏷 " + esc(t.cat), t.forD && "لقسم " + esc(t.forD), t.why && "🔧 " + esc(t.why), `✍️ ${esc(t.by || "")} ${fmt(t.at)}`, sups.length && "🏪 " + sups.map(esc).join("، "), !fin && t.eta && t.eta >= today() && `🚚 ${g > 0 ? "الباقي " : ""}متوقع ${t.eta === today() ? "اليوم" : dm(t.eta)}`, t.who && !fin && "👤 " + esc(t.who), cash && "💰 " + esc(cash), fin && `${s === "x" ? "لغاه" : "سكّره"} ${esc(t.doneBy || "")} ${fmt(t.doneAt)}`, !fin && t.reviewAt && `<span class="rvt">✋ ${esc(t.reviewBy)} قال خلصت</span>`].filter(Boolean).map(x => `<span>${x}</span>`).join("")}</div>
+  ${t.note ? `<p class="bn">📝 ${rich(t.note)}</p>` : ""}${bPhoto(t.fileId, t.vs, !fin)}
+  <div class="acts">${ds ? s === "full" ? B("ok", "✅ سكّر الطلب", "go") : B("in", "📦 وصلت كمية", "go") : ""}${ds && s === "new" ? B("st", "⏳ قيد الشراء") : ""}${l.length ? B("log", `السجل (${l.length}) ${bLog.has(t.id) ? "▴" : "▾"}`) : ""}${inThread ? "" : `<button type="button" data-id="${id}" data-th="1" aria-label="الردود">💬${n ? " " + n : ds ? "" : " رد"}</button>`}${ex.length ? `<button type="button" data-id="${id}" data-bb="more" aria-label="خيارات" aria-expanded="${more}">${more ? "✕" : ds ? "⋯" : "⋯ خيارات"}</button>` : ""}</div>
+  ${more && ex.length ? `<div class="acts bx">${ex.join("")}</div>` : ""}${bLog.has(t.id) && l.length ? `<div class="rcl">${l.map(r => rcRow(t, r)).join("")}</div>` : ""}</div>`;
+}
+const setOpts = (el, h) => { if (el._h === h) return; const v = el.value; el._h = h; el.innerHTML = h; el.value = v; if (el.selectedIndex < 0) el.value = "" };
+function drawBuy() {
+  if (!me) return; const vis = seeDept(buyDept()), on = $("buy").classList.contains("on"); $("buytab").hidden = !vis;
+  if (!vis) { $("buyn").innerHTML = ""; if (on && cfgReady) show("chats"); return }
+  const all = buys(), open = all.filter(t => t.status !== "done"), ab = amBuyer(), nb = canRc() ? open.filter(t => bLate(t) || ["part", "full"].includes(bst(t)) || (ab && bst(t) === "new")).length : 0;
+  $("buyn").innerHTML = nb ? `<span class="dot">${nb}</span>` : ""; if (!on) return;
+  $("badd").hidden = !perm("task");
+  if (perm("buy")) hrSub("buyp", FID, query(col("buyp"), orderBy("at", "desc"), limit(200)), l => prices = Object.fromEntries(l.map(x => [x.id, x]))); else if (hrSubs.buyp) { hrSubs.buyp.off(); delete hrSubs.buyp; delete hrOk.buyp; prices = {} }
+  const uniq = k => [...new Set(all.map(t => t[k]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ar")), opt = l => l.map(x => `<option>${esc(x)}</option>`).join("");
+  setOpts($("bwho"), `<option value="">كل الطلبات</option><option value="__me">طلباتي أنا</option>` + uniq("forD").map(x => `<option value="${esc(x)}">لقسم ${esc(x)}</option>`).join("")); setOpts($("bcat"), `<option value="">كل الفئات</option>` + opt(uniq("cat")));
+  const fw = $("bwho").value, fc = $("bcat").value, pick = t => (!fw || (fw === "__me" ? t.byUid === me.uid : t.forD === fw)) && (!fc || t.cat === fc);
+  const O = open.filter(pick).sort(bSort), late = O.filter(bLate), D = all.filter(t => t.status === "done" && pick(t)).sort((a, b) => b.doneAt - a.doneAt), of = s => O.filter(t => s.includes(bst(t)));
+  const d = dOf(today()), m0 = new Date(d.getFullYear(), d.getMonth(), 1).getTime(), okM = D.filter(t => t.end !== "x" && t.doneAt >= m0).length, lim = doneLim[buyDept()] || DONE_PAGE, full = (tasksBy[buyDept()]?.done.length || 0) >= lim;
+  const tile = (k, n, t, c = "") => `<button type="button" data-bf="${k}" aria-pressed="${bf === k}" class="${c}"><b>${n}</b>${t}</button>`, sec = (h, l) => l.length ? `<h3 class="ph">${h} (${l.length})</h3>${l.map(t => buyCard(t)).join("")}` : "";
+  const rest = l => l.filter(t => !late.includes(t)), dn = bf === "ok" || bAll ? D : D.slice(0, 3), none = t => `<p class="okl">${t}</p>`;
+  const doneSec = D.length ? `<h3 class="ph">✅ المكتملة والملغاة${okM ? ` <small>(اكتمل ${okM}${full && okM >= lim ? "+" : ""} هالشهر)</small>` : ""}</h3>${dn.map(t => buyCard(t)).join("")}${dn.length < D.length || full ? `<button type="button" class="ghost" data-bm="1">عرض أكتر</button>` : ""}` : "";
+  const body = { new: () => sec("🆕 جديدة", of(["new"])) || none("ما في طلبات جديدة."), part: () => sec("📦 ناقصة", of(["part", "full"])) || none("ما في طلبات ناقصة."), late: () => sec("⏰ متأخرة، بدها متابعة", late) || none("✓ ما في طلبات متأخرة."), ok: () => doneSec || none("ما في طلبات مكتملة لسا.") }[bf];
+  $("buybody").innerHTML = `<div class="kp">${tile("new", of(["new"]).length, "جديد")}${tile("part", of(["part", "full"]).length, "ناقص")}${tile("late", late.length, "متأخر", late.length ? "bad" : "")}${tile("ok", okM + (full && okM >= lim ? "+" : ""), "اكتمل")}</div>
+  ${lvl() >= 3 && hrSubs.buyp?.err ? `<div class="empty">الاستلام والأسعار ما بيشتغلوا لحد ما تنشر القواعد الجديدة (Rules) بـ Firebase.</div><button type="button" class="ghost" data-retry="1">🔄 نشرتها، جرّب مرة تانية</button>` : lvl() >= 3 && users[me.uid] && !officers().length ? `<button type="button" class="res al" data-bw="1"><span>👤</span><span><b>مين مسؤول المشتريات؟</b><small>اكبس هون، وعلّم "مسؤول المشتريات" عند اسمه. بيوصله كل طلب جديد وتذكير بالناقص.</small></span></button>` : ""}
+  ${body ? body() + `<button type="button" class="ghost" data-bf="">عرض كل الطلبات</button>` : !all.length ? `<div class="empty">ما في طلبات شراء لسا.${perm("task") ? ` اكبس "+ طلب شراء"، واكتب البند والعدد.` : ""}</div>` : `${sec("⏰ متأخرة، بدها متابعة", late)}${sec("📦 ناقصة، ناطرين الباقي", rest(of(["part", "full"])))}${sec("🆕 جديدة", rest(of(["new"])))}${sec("⏳ قيد الشراء", rest(of(["go"])))}${O.length ? "" : none("✓ ما في طلبات مفتوحة.")}${doneSec}`}`;
+}
+$("bwho").onchange = $("bcat").onchange = drawBuy;
+$("buybody").onclick = e => {
+  const b = e.target.closest("button,a"), d = b?.dataset; if (!b) return; if (d.a) return msgAct(e);
+  if (d.id) return taskAct(e);
+  if ("bf" in d) { bf = bf === d.bf ? "" : d.bf; drawBuy(); $("buy").scrollTop = 0; return }
+  if (d.bm) { if (!bAll && bf !== "ok") bAll = true; else moreDone(buyDept()); return drawBuy() }
+  if (d.retry) { hrSubs.buyp?.off(); delete hrSubs.buyp; return drawBuy() }
+  if (d.bw) { show("admin"); $("abar").querySelector('[data-i="1"]')?.click() }
+};
+// فتح طلب من أي مكان: منروح عالتاب وعالبطاقة نفسها
+function goBuy(t) {
+  bf = ""; $("bwho").value = ""; $("bcat").value = ""; if (t.status === "done") bAll = true; bFl = t.id; show("buy"); drawBuy();
+  const el = () => $("buybody").querySelector(`[data-buy="${CSS.escape(t.id)}"]`); setTimeout(() => el()?.scrollIntoView({ block: "center" }), 30); setTimeout(() => { if (bFl === t.id) { bFl = ""; el()?.classList.remove("flash") } }, 2000)
+}
+/* ---------- طلب جديد أو تعديل ---------- */
+const lists = () => { const u = (f, x = []) => [...new Set([...x, ...buys().flatMap(f)].filter(Boolean))].slice(0, 200).map(v => `<option value="${esc(v)}">`).join(""); $("bitems").innerHTML = u(t => [t.title]); $("bfors").innerHTML = u(t => [t.forD], cfg.channels.filter(c => c.id !== buyDept() && canSeeCh(c)).map(c => c.name)); $("bsups").innerHTML = u(t => [t.sup, ...rcs(t).map(r => r.sup)]) };
+const urg = v => { bUrg = v; $("b_urg").querySelectorAll("[data-u]").forEach(x => x.setAttribute("aria-pressed", +x.dataset.u === v)) };
+$("b_urg").onclick = e => { const b = e.target.closest("[data-u]"); if (b) urg(+b.dataset.u) };
+const forKey = () => "bfor_" + FID + "_" + me.uid;
+function buyDlg(t, pre = "") {
+  bId = t?.id || ""; $("bform").reset(); clearFile("b"); $("berr").textContent = ""; lists();
+  $("bh").textContent = t ? "✏️ تعديل طلب الشراء" : "🛒 طلب شراء جديد"; $("bsave").textContent = t ? "حفظ التعديل" : "ابعت الطلب"; $("bagain").hidden = !!t; $("batt").hidden = !perm("files"); $("bhas").textContent = t?.fileId ? "في مرفق من قبل. إذا اخترت جديد بيصير بداله." : "اختياري";
+  const cs = buyCfg().cats, sel = (l, v) => l.map(x => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("");
+  $("b_cat").innerHTML = `<option value="">اختار</option>` + sel(t?.cat && !cs.includes(t.cat) ? [...cs, t.cat] : cs, t?.cat); $("b_unit").innerHTML = sel(UNITS, t?.unit || "قطعة");
+  $("b_item").value = t ? t.title : pre; $("b_qty").value = t?.qty ? String(t.qty) : ""; $("b_for").value = t ? t.forD || "" : ls.get(forKey(), ""); $("b_why").value = t?.why || ""; $("b_note").value = t?.note || ""; urg(t?.prio >= 3 ? 3 : 1);
+  $("bdlg").classList.add("on"); $("bform").scrollTop = 0; $(t && !t.qty ? "b_qty" : "b_item").focus();
+}
+$("badd").onclick = () => buyDlg(); $("bcancel").onclick = () => { clearFile("b"); $("bdlg").classList.remove("on") };
+// ما منستنى السيرفر: الطلب بينحفظ على الجهاز وبينبعت لحاله لما يرجع النت
+const buyErr = async (e, id, rid) => {
+  // إذا النت انقطع بعد ما وصلت الكتابة، ممكن يجي رفض وهي محفوظة. منتأكد قبل ما نقول "ما انحفظ"، حتى ما ينسجّل الاستلام مرتين
+  if (rid && (await getDoc(dc("tasks", id)).catch(() => null))?.data()?.rc?.[rid]) return;
+  fail("ما انحفظ", e); if (/permission/i.test(e?.code || "")) toast("ما انحفظ", lvl() >= 3 ? "انشر القواعد الجديدة (Rules) بـ Firebase، وجرّب مرة تانية" : "ما عندك صلاحية، أو الطلب انسكّر. احكي مع المدير") };
+$("bform").onsubmit = async e => {
+  e.preventDefault(); const again = e.submitter?.value === "again", err = t => { $("berr").textContent = t }, v = i => $("b_" + i).value.trim(), item = v("item").replace(/\s+/g, " "), qty = pnum(v("qty")), forD = v("for").replace(/\s+/g, " "); err("");
+  if (!item) return err("اكتب شو بدك تشتري."); if (!(qty > 0)) return err("العدد لازم يكون رقم، مثلاً 4.");
+  const old = bId && tasks.find(x => x.id === bId); if (bId && (!old || !canEditB(old))) return err("هالطلب انسكّر أو انحذف، ما عاد فيك تعدّله.");
+  const a = await prep($("bform"), "b", "ما زبط المرفق"); if (a === null) return err("ما زبطت الصورة. جرّب غيرها، أو ابعت الطلب بدونها.");
+  const b = writeBatch(fs), f = { title: item, qty, unit: v("unit"), cat: v("cat"), forD, why: v("why"), note: v("note"), prio: bUrg }, sf = x => { const id = "f" + uid(); fileCache[id] = x.data; b.set(dc("files", id), { data: x.data, uid: me.uid, at: Date.now() }); return { fileId: id, vs: x.secs || 0 } };
+  if (!old) {
+    const o = officers(), w = o.length === 1 ? o[0] : null, id = uid();
+    b.set(dc("tasks", id), { kind: "buy", ...f, ...(a ? sf(a) : {}), dept: buyDept(), who: w?.name || "", whoUid: w?.id || "", due: "", status: "todo", by: me.name, byUid: me.uid, at: Date.now() });
+    logOp(b, "buy_new", { title: item, ch: buyDept(), task: id, to: num(qty) + unit(f) }); ls.set(forKey(), forD); bf = "";
+    if (again) { ["item", "qty", "why", "note"].forEach(i => $("b_" + i).value = ""); $("bform").scrollTop = 0; $("b_item").focus() } else $("bdlg").classList.remove("on");
+    toast("🛒 انبعت الطلب", `${item}، ${num(qty)}${unit(f)}${w && w.id !== me.uid ? " · وصل لـ " + w.name : ""}`);
+  } else {
+    const N = { title: "البند", qty: "العدد", unit: "الوحدة", cat: "الفئة", forD: "القسم", why: "السبب", note: "الملاحظة" }, ch = Object.keys(N).filter(k => (f[k] || "") !== (old[k] || "")), p = Object.fromEntries(ch.map(k => [k, f[k]])), log = ch.map(k => N[k] + (k === "note" || k === "why" ? "" : ": " + f[k]));
+    if ((old.prio >= 3) !== (bUrg >= 3)) { p.prio = bUrg; log.push(bUrg >= 3 ? "عاجل" : "غير عاجل") } if (a) { Object.assign(p, sf(a)); log.push("المرفق") }
+    $("bdlg").classList.remove("on"); if (!log.length) return;
+    b.update(dc("tasks", old.id), { ...p, editBy: me.name, editUid: me.uid, editAt: Date.now() }); logOp(b, "edit_task", { title: item, ch: old.dept, task: old.id, to: log.join("، ").slice(0, 300) });
+  }
+  b.commit().catch(er => buyErr(er)); drawBuy();
+};
+// "4 بسطونات" أو "لاصق عدد 10" من المحادثة: منفهم البند والعدد لحالنا. إذا في أكتر من رقم (قياسات) منترك النص متل ما هو
+function buyParse(s) {
+  let t = s; mentions(s).forEach(u => { t = t.replaceAll("@" + u.name, " ") }); t = t.replace(/\s+/g, " ").trim(); const x = digits(t), none = { title: t || s, qty: 0, unit: "قطعة" }; if ((x.match(/\d+([.,٫]\d+)?/g) || []).length !== 1) return none;
+  const U = { "قطعة": "قطعة", "قطع": "قطعة", "حبة": "قطعة", "حبات": "قطعة", "كيلو": "كيلو", "كغ": "كيلو", "كغم": "كيلو", "طن": "طن", "متر": "متر", "ليتر": "ليتر", "لتر": "ليتر", "علبة": "علبة", "علب": "علبة", "كرتونة": "كرتونة", "كراتين": "كرتونة", "كيس": "كيس", "أكياس": "كيس", "رول": "رول", "رولات": "رول", "طقم": "طقم" }, R = "(\\d+(?:[.,٫]\\d+)?)", K = `(?:\\s*(${Object.keys(U).sort((a, b) => b.length - a.length).join("|")})(?=\\s|$))?`;
+  const a = x.match(new RegExp(`^(?:(?:بدنا|بدي|لازمنا|لازم|محتاجين|نحتاج)\\s+)?${R}${K}\\s+(.+)$`)), c = !a && x.match(new RegExp(`^(.+?)\\s+(?:العدد|عدد)\\s*:?\\s*${R}${K}$`)), n = pnum(a ? a[1] : c ? c[2] : ""), u = a ? a[2] : c?.[3], ttl = a ? a[3] : c?.[1];
+  // رقم كبير بدون وحدة غالباً رقم قطعة مش عدد (رولمان 6205)
+  return !(n > 0) || !ttl || (!u && n > 999) ? none : { title: ttl.trim(), qty: n, unit: U[u] || "قطعة" };
+}
+/* ---------- استلام، مرتجع، مورد وموعد، سعر، تسكير، إلغاء ---------- */
+const QH = { in: "📦 وصلت كمية", out: "↩️ مرتجع", st: "🚚 المورد والموعد", pr: "💰 السعر والفاتورة", cl: "✅ تسكير بدون الباقي", x: "✖️ إلغاء الطلب" };
+const QF = { q_a: ["in", "out"], q_whyb: ["out"], q_supl: ["in", "st"], q_etab: ["st"], q_pb: ["in", "pr"], q_det: ["in", "out"], q_nl: ["cl", "x"] };
+function qDlg(t, k, r = "") {
+  bq = { id: t.id, k, r, rest: k !== "out" && !t.qty ? "close" : "wait", why: "" }; $("qform").reset(); clearFile("q"); clearFile("v"); $("qerr").textContent = ""; lists();
+  $("qh").textContent = k === "st" && t.status === "todo" ? "⏳ قيد الشراء" : QH[k]; $("qt").textContent = `${t.title} · ${prog(t)}`;
+  Object.entries(QF).forEach(([i, l]) => $(i).hidden = !l.includes(k)); if (!perm("buy")) $("q_pb").hidden = true; $("qatt").hidden = !perm("files"); $("q_det").open = false;
+  $("q_nt").textContent = k === "out" ? "كم رجّعت؟" : "كم وصل؟"; $("q_u").textContent = t.unit || "قطعة"; $("q_n").value = k === "in" && left(t) ? String(left(t)) : ""; $("q_whol").hidden = k === "out";
+  $("q_sup").value = t.sup || ""; $("q_eta").value = $("q_eta2").value = t.eta && t.eta >= today() ? t.eta : ""; $("q_eta").min = $("q_eta2").min = today();
+  $("q_whyb").querySelectorAll("[data-w]").forEach(x => x.setAttribute("aria-pressed", false));
+  const p = prices[r]; $("q_cur").innerHTML = CUR.map(c => `<option>${c}</option>`).join(""); $("q_cur").value = p?.cur || ls.get("bcur_" + FID, CUR[0]); $("q_price").value = p?.price ? String(p.price) : ""; $("q_inv").textContent = p?.inv ? "في فاتورة محفوظة. إذا اخترت صورة بتصير بدالها." : "";
+  $("qsave").textContent = { in: "حفظ", out: "حفظ المرتجع", st: t.status === "todo" ? "بلّشنا بالشراء" : "حفظ", pr: "حفظ", cl: "سكّر الطلب", x: "إلغاء الطلب" }[k]; $("qsave").value = "1";
+  qLive(); $("qdlg").classList.add("on"); $("qform").scrollTop = 0; const n = $("q_n"); if (k === "in" || k === "out") { n.focus(); n.select() }
+}
+// تحت خانة العدد: كم بيضل بعد هالتسجيل، وشو منعمل بالباقي
+function qLive() {
+  const t = tasks.find(x => x.id === bq?.id), k = bq?.k, box = $("q_restb"), say = (s, c = "") => { $("q_live").textContent = s; $("q_live").className = "okl " + c }; if (!t || (k !== "in" && k !== "out")) { box.hidden = true; return }
+  const n = pnum($("q_n").value), g = got(t), a = n3(k === "in" ? g + n : g - n), rest = t.qty ? Math.max(0, n3(t.qty - a)) : 0; $("q_live").hidden = !(n > 0);
+  if (!(n > 0)) { box.hidden = true; return }
+  if (k === "out" && n > g) { box.hidden = true; return say(`الواصل كله ${num(g)}، ما فيك ترجّع أكتر.`, "bad") }
+  if (t.qty) a > t.qty ? say(`وصل ${num(a)}، أكتر من المطلوب بـ ${num(a - t.qty)}. إذا غلط بالرقم صلّحه.`, "bad") : rest ? say(`بيصير: وصل ${num(a)} من ${num(t.qty)}، باقي ${num(rest)}`, "askl") : say("✅ هيك بيكتمل الطلب"); else say(`بيصير واصل ${num(a)}`);
+  const ask = rest > 0 || !t.qty; box.hidden = !ask; if (!ask) return; const w = bq.rest === "wait";
+  $("q_restt").textContent = k === "out" ? "شو منعمل بدالها؟" : t.qty ? `باقي ${num(rest)}${unit(t)}. شو منعمل؟` : "هيك اكتمل الطلب؟"; const [x, y] = $("q_restg").children;
+  x.textContent = k === "out" ? "⏳ منستنى بدالها" : t.qty ? "⏳ منستنى الباقي" : "⏳ لأ، لسا في باقي"; y.textContent = t.qty ? "✅ منسكّر الطلب" : "✅ إي، اكتمل"; x.setAttribute("aria-pressed", w); y.setAttribute("aria-pressed", !w); $("q_wait").hidden = !w;
+}
+$("q_n").oninput = () => { $("qerr").textContent = ""; qLive() }; $("q_restg").onclick = e => { const b = e.target.closest("[data-k]"); if (b) { bq.rest = b.dataset.k; qLive() } };
+$("q_whyb").onclick = e => { const b = e.target.closest("[data-w]"); if (!b) return; bq.why = bq.why === b.dataset.w ? "" : b.dataset.w; $("q_whyb").querySelectorAll("[data-w]").forEach(x => x.setAttribute("aria-pressed", x.dataset.w === bq.why)) };
+$("qform").addEventListener("click", e => { const b = e.target.closest("[data-d]"); if (b) $(b.dataset.for).value = addDays(today(), +b.dataset.d) });
+$("qcancel").onclick = () => { clearFile("q"); clearFile("v"); $("qdlg").classList.remove("on") };
+const bStamp = () => ({ buyBy: me.name, buyUid: me.uid, buyAt: Date.now() }), bFin = end => ({ status: "done", end, doneBy: me.name, doneUid: me.uid, doneAt: Date.now() }), bWait = () => ({ status: "doing", end: "", doneBy: "", doneUid: "", doneAt: 0 }), bStart = t => t.status === "todo" ? { startBy: me.name, startUid: me.uid, startAt: Date.now() } : {}, rev0 = t => t.reviewAt ? { reviewBy: "", reviewUid: "", reviewAt: 0 } : {};
+// كل خطوة بتنكتب بالسجل، وبتطلع رد على الطلب حتى يعرف اللي طلبه
+const bSay = (b, t, txt, a) => { const key = keyOf(t), m = { ...newMsg(t.dept, txt), parent: key, ...ttlOf(key) }; put(b, m, a); return m };
+const priceSet = (b, t, r, price, cur, inv) => { const p = { task: t.id, price, cur, at: prices[r]?.at || Date.now(), by: me.name, uid: me.uid }; if (inv) { p.inv = "inv_" + uid(); fileCache[p.inv] = inv.data; b.set(dc("buyp", p.inv), { data: inv.data, by: me.name, uid: me.uid }) } b.set(dc("buyp", r), p, { merge: true }); ls.set("bcur_" + FID, cur) };
+$("qform").onsubmit = async e => {
+  e.preventDefault(); const { id, k, r, rest, why } = bq || {}, t = tasks.find(x => x.id === id), err = s => { $("qerr").textContent = s }, v = i => $(i).value.trim(); err("");
+  if (!t || (t.status === "done" && !["out", "pr"].includes(k))) return err("هالطلب انسكّر أو انحذف. سكّر هالشاشة وشوفه مرة تانية.");
+  const n = pnum(v("q_n")), io = k === "in" || k === "out", g = got(t), pr = v("q_price") && !$("q_pb").hidden ? pnum(v("q_price")) : 0;
+  if (io && !(n > 0)) return err("اكتب العدد رقم، مثلاً 2."); if (k === "out" && n > g) return err(`الواصل كله ${num(g)}، ما فيك ترجّع أكتر.`); if (!(pr >= 0)) return err("السعر لازم يكون رقم.");
+  const inv = await prep($("qform"), "v", "ما زبطت الفاتورة"); if (inv === null) return err("ما زبطت صورة الفاتورة. جرّب غيرها."); const a = io ? await prep($("qform"), "q", "ما زبط المرفق") : undefined; if (a === null) return err("ما زبطت الصورة. جرّب غيرها.");
+  if (k === "pr" && !pr && !inv) return err("اكتب السعر أو حط صورة الفاتورة.");
+  let newRc = ""; const b = writeBatch(fs), sup = v("q_sup"), log = (act, to) => logOp(b, act, { title: t.title, ch: t.dept, task: t.id, to }), up = p => b.update(dc("tasks", t.id), p), nt = io ? v("q_note") : v("q_nx");
+  if (io) {
+    const rid = newRc = uid(), now = n3(k === "in" ? g + n : g - n), lf = t.qty ? Math.max(0, n3(t.qty - now)) : 0, full = t.qty && !lf, wait = !full && rest === "wait", eta = v("q_eta2"), sup2 = v("q_sup2"), last = full ? "اكتمل الطلب ✅" : wait ? (t.qty ? `باقي ${num(lf)}` : "ولسا في باقي") + (eta ? `، متوقع ${dm(eta)}` : "") : t.qty ? "وانسكّر الطلب بدون الباقي" : "اكتمل الطلب ✅";
+    const txt = `${k === "in" ? `📦 وصل ${num(n)}${unit(t)}${sup ? " من " + sup : ""}` : `↩️ رجّعنا ${num(n)}${unit(t)}${why ? ` (${why})` : ""}`}${t.qty ? `، صار الواصل ${num(now)} من ${num(t.qty)}` : ""}، ${last}${nt ? "\n📝 " + nt : ""}`, m = bSay(b, t, txt, a);
+    const rc = { q: k === "in" ? n : -n, by: me.name, uid: me.uid, at: Date.now(), ...(k === "in" ? { sup, who: v("q_who") } : { why }), n: nt, ...(m.fileId ? { f: m.fileId, vs: m.vs || 0 } : {}) };
+    const st = wait ? { ...bWait(), eta, sup: sup2 || sup || t.sup || "" } : t.status === "done" ? { end: full || !t.qty ? "" : "s" } : bFin(full || !t.qty ? "" : "s");
+    up({ ...bStamp(), ...bStart(t), ...rev0(t), ...st, ["rc." + rid]: rc, rcId: rid }); if (k === "in" && (pr || inv)) priceSet(b, t, rid, pr, $("q_cur").value, inv);
+    log(k === "in" ? "buy_in" : "buy_out", `${num(n)}${unit(t)}، ${last}`); bOpen.delete(t.id);
+  } else if (k === "st") {
+    const eta = v("q_eta"), nw = t.status === "todo"; if (!nw && sup === (t.sup || "") && eta === (t.eta || "")) return $("qdlg").classList.remove("on"); const x = [sup && "المورد " + sup, eta && "متوقع يوصل " + dm(eta)].filter(Boolean).join("، ");
+    up({ ...bStamp(), ...bStart(t), ...(nw ? { status: "doing" } : {}), sup, eta }); bSay(b, t, nw ? "⏳ الطلب صار قيد الشراء" + (x ? "، " + x : "") : "🚚 " + (x || "انشال المورد والموعد")); log("buy_st", x);
+  } else if (k === "cl") { up({ ...bStamp(), ...bStart(t), ...rev0(t), ...bFin("s") }); bSay(b, t, `✅ انسكّر الطلب بدون الباقي، ${prog(t)}${nt ? "\n📝 " + nt : ""}`); log("buy_done", prog(t)) }
+  else if (k === "x") { up(bFin("x")); bSay(b, t, "✖️ انلغى الطلب" + (nt ? ": " + nt : "")); log("buy_x", nt) }
+  else { priceSet(b, t, r, pr, $("q_cur").value, inv); log("buy_price", pr ? `${num(pr)} ${$("q_cur").value}` : "الفاتورة") }
+  $("qdlg").classList.remove("on"); b.commit().catch(er => buyErr(er, t.id, newRc)); drawBuy();
+};
+function buyAct(t, k, btn) {
+  if (k === "more" || k === "log") { const s = k === "more" ? bOpen : bLog; s.has(t.id) ? s.delete(t.id) : s.add(t.id); drawBuy(); return drawThread() }
+  if (k === "ed") return canEditB(t) && buyDlg(t);
+  if (k === "ok") { const b = writeBatch(fs); b.update(dc("tasks", t.id), { ...bStamp(), ...bStart(t), ...rev0(t), ...bFin("") }); bSay(b, t, `✅ اكتمل الطلب، ${prog(t)}`); logOp(b, "buy_done", { title: t.title, ch: t.dept, task: t.id, to: prog(t) }); return b.commit().catch(er => buyErr(er)) }
+  if (k === "rx") {
+    // الشطب بيخلي السطر ظاهر ومشطوب باسم اللي شطبه، والعدد بيرجع ينحسب بدونه. إذا رجع الطلب ناقص بيرجع ينفتح
+    const r = rcs(t).find(x => x.id === btn.dataset.r); if (!r || r.x || !twoTap(btn, "متأكد؟ شطب")) return; const g = n3(got(t) - r.q), back = t.status === "done" && !t.end && (t.qty ? g < t.qty : g <= 0), b = writeBatch(fs), txt = `${r.q < 0 ? "مرتجع" : "استلام"} ${num(Math.abs(r.q))}${unit(t)}`;
+    b.update(dc("tasks", t.id), { ...bStamp(), ...bStart(t), ...(back || t.status === "todo" ? bWait() : {}), [`rc.${r.id}.x`]: me.name, [`rc.${r.id}.xUid`]: me.uid, [`rc.${r.id}.xAt`]: Date.now(), rcId: r.id });
+    bSay(b, t, `🗑 انشطب ${txt}، كان مسجّل بالغلط`); logOp(b, "buy_rx", { title: t.title, ch: t.dept, task: t.id, to: txt }); return b.commit().catch(er => buyErr(er));
+  }
+  qDlg(t, k, btn.dataset.r);
+}
+/* ---------- إعدادات المشتريات (الإدارة) ---------- */
+let bcd = false;
+function drawABuy() {
+  if (!me || lvl() < 3) return; const c = buyCfg(), o = officers(); $("bc_who").textContent = o.length ? o.map(u => u.name).join("، ") : "ما في حدا محدد، فالتذكير بيطلع للمدير";
+  if (bcd) return; $("bc_dept").innerHTML = cfg.channels.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join(""); $("bc_dept").value = c.dept; $("bc_u").value = c.u; $("bc_n").value = c.n; $("bc_cats").value = c.cats.join("\n");
+}
+$("abuy").addEventListener("input", () => { bcd = true; $("bcdirty").textContent = "في تغييرات ما انحفظت" });
+$("bcsave").onclick = () => {
+  const n = i => Math.max(0, Math.min(90, Math.round(pnum($(i).value) || 0))), cats = [...new Set($("bc_cats").value.split("\n").map(x => x.trim().slice(0, 30)).filter(Boolean))].slice(0, 30), w = writeBatch(fs);
+  w.update(dc("config", "main"), { buy: { dept: $("bc_dept").value || "purchasing", u: n("bc_u"), n: n("bc_n"), cats: cats.length ? cats : CATS } }); logOp(w, "buy_cfg"); bcd = false; $("bcdirty").textContent = "";
+  w.commit().catch(e => fail("ما انحفظت الإعدادات", e)); toast("✓ انحفظت الإعدادات", "المشتريات");
 };
 
 /* ================= البحث ================= */
@@ -1263,7 +1509,7 @@ function drawSearch() {
   const hl = s => { const t = esc(s), qq = esc(q), i = t.toLowerCase().indexOf(qq); return i < 0 ? t : t.slice(0, i) + "<mark>" + t.slice(i, i + qq.length) + "</mark>" + t.slice(i + qq.length) };
   const ms = msgs.filter(m => !m.deleted && ((m.text || "") + " " + m.who).toLowerCase().includes(q)).sort((a, b) => b.at - a.at).slice(0, 60);
   const ts = tasks.filter(t => (t.title + " " + t.who).toLowerCase().includes(q)).slice(0, 30);
-  $("results").innerHTML = (ts.length ? `<h3>المهام (${ts.length})</h3>` + ts.map(t => `<button class="res" data-task="${esc(t.id)}"><b>${hl(t.title)}</b><small>${esc(chName(t.dept))} · ${esc(ST.find(x => x[0] === t.status)[1])}${t.who ? " · " + esc(t.who) : ""}</small></button>`).join("") : "") +
+  $("results").innerHTML = (ts.length ? `<h3>المهام (${ts.length})</h3>` + ts.map(t => `<button class="res" data-task="${esc(t.id)}"><b>${hl(t.title)}</b><small>${esc(chName(t.dept))} · ${esc(isBuy(t) ? BST[bst(t)] : ST.find(x => x[0] === t.status)[1])}${t.who ? " · " + esc(t.who) : ""}</small></button>`).join("") : "") +
     (ms.length ? `<h3>الرسائل (${ms.length})</h3>` + ms.map(m => `<button class="res" data-go="${esc(m.id)}"><b>${esc(m.who)}</b> ${hl(label(m))}<small># ${esc(chName(m.ch))} · ${fmt(m.at)}${m.parent ? " · رد" : ""}</small></button>`).join("") : "") || `<div class="empty">ما لقيت شي بالرسائل المحمّلة.</div>`;
   $("results").innerHTML += `<button class="small" id="deeper" type="button">🔎 دوّر بالرسائل الأقدم كمان</button>`;
 }
@@ -1271,7 +1517,7 @@ function drawSearch() {
 /* ================= التنقل ================= */
 function show(v) {
   if (v !== "chats") backTo = "";
-  if (v === "tasks" || v === "today") subAllDone(); if (v === "today") setTimeout(drawToday); if (v === "admin") subLog(); if (v === "hr") setTimeout(drawHr); if (v === "att") { supBack = 0; setTimeout(drawAtt) }
+  if (v === "tasks" || v === "today") subAllDone(); if (v === "today") setTimeout(drawToday); if (v === "admin") subLog(); if (v === "hr") setTimeout(drawHr); if (v === "buy") { subDone(buyDept()); setTimeout(drawBuy) } if (v === "att") { supBack = 0; setTimeout(drawAtt) }
   document.querySelectorAll("nav.tabs button").forEach(x => x.setAttribute("aria-selected", x.dataset.v === v));
   document.querySelectorAll(".view").forEach(x => x.classList.toggle("on", x.id === v));
   if (v === "chats") drawMsgs(); if (v === "search") { drawSearch(); $("q").focus() } if (v === "admin" && !dirty) drawAdmin();
@@ -1295,8 +1541,9 @@ async function msgAct(e) {
   const el = b.closest(".m"), a = b.dataset.a; e.preventDefault();
   if (a === "th" && el) return openThread(el.dataset.id);
   if (a === "rev") return askReview(b.dataset.id, true);
-  if (a === "img") return openLb(fileCache[b.dataset.f]);
+  if (a === "img") { const f = b.dataset.f; if (!fileCache[f]) { b.classList.add("wait"); await loadFile(f); b.classList.remove("wait") } if (fileCache[f]) return openLb(fileCache[f]); delete fileCache[f]; return toast("ما قدرت أحمّل الصورة", "تأكد من النت وجرّب مرة تانية") }
   if (a === "play") return playVoice(b.dataset.f);
+  if (a === "buy") { const t = tasks.find(x => x.id === b.dataset.id); return t && goBuy(t) }
   const m = msgs.find(x => x.id === el?.dataset.id) || msgs.find(x => x.id === openT); if (!m) return;
   try {
     if (a === "pick") { const p = document.createElement("span"); p.className = "picker"; p.innerHTML = RX.map(x => `<button data-a="rx" data-e="${x}">${x}</button>`).join(""); b.replaceWith(p); return }
@@ -1343,8 +1590,8 @@ async function compress(file) {
   throw new Error("الصورة كبيرة كتير");
 }
 // نفس شريط الإرفاق بالمحادثة ("") والردود ("t") و"خلصت" ("r"): صورة أو صوت
-const pend = { "": null, t: null, r: null, n: null };
-const AFTER = { "": "واضغط محادثة أو مهمة", t: "واضغط رد", r: "", n: "واضغط إضافة" };
+const pend = { "": null, t: null, r: null, n: null, b: null, q: null, v: null };
+const AFTER = { "": "واضغط محادثة أو مهمة", t: "واضغط رد", r: "", n: "واضغط إضافة", b: "", q: "", v: "" };
 function clearFile(w = "") { if (rec?.w === w) recEnd(false); pend[w] = null; $(w + "file").value = ""; $(w + "fileprev").style.display = "none"; $(w + "fileprev").innerHTML = "" }
 function drawPrev(w) {
   const p = pend[w], box = $(w + "fileprev"); if (!p) return clearFile(w);
@@ -1440,7 +1687,9 @@ $("tsend").onsubmit = async e => {
 // عنوان المهمة بينحفظ مع الرد حتى يضل النقاش مفهوم إذا انحذفت المهمة
 const ttlOf = key => key.startsWith("t_") ? { ttl: String(taskOf(key)?.title || msgs.find(m => m.parent === key && m.ttl)?.ttl || "").slice(0, 300) } : {};
 // بعد مهمة من المحادثة بدون مسؤول: اقتراح سريع لتحديده
-function hintEdit(id, t) { if (!t.whoUid) toast("📌 انعملت المهمة", "اضغط هون لتحدد المسؤول والموعد", () => { const x = tasks.find(k => k.id === id); if (x) openEdit(x) }) }
+function hintEdit(id, t) {
+  if (t.kind === "buy") return toast(`🛒 طلب شراء: ${t.qty ? num(t.qty) + unit(t) + " " : ""}${t.title}`, t.qty ? "اضغط هون لتكمل الفئة والقسم" : "اضغط هون لتكتب العدد", () => { const x = tasks.find(k => k.id === id); if (x && canEditB(x)) buyDlg(x) });
+  if (!t.whoUid) toast("📌 انعملت المهمة", "اضغط هون لتحدد المسؤول والموعد", () => { const x = tasks.find(k => k.id === id); if (x) openEdit(x) }) }
 
 /* ================= المهام: أحداث ================= */
 $("fdept").onchange = $("fwho").onchange = drawTasks;
@@ -1455,15 +1704,18 @@ function taskDlg(t, pre) {
   $("tshow").min = today();
   $("tshowl").hidden = $("tquick").hidden = !!t && t.status !== "todo";
   if (t) { $("ttitle").value = t.title; $("tprio").value = String(t.prio || 1); $("tdue").value = t.due || ""; $("tshow").value = t.showAt || ""; $("tshow").min = "" }
-  $("tdlg").classList.add("on"); $("ttitle").focus();
+  tHint(); $("tdlg").classList.add("on"); $("ttitle").focus();
 }
+// مهمة عادية بقسم المشتريات (متل "اتصل بالمورد") بتضل باللوحة. وإذا بده يشتري شي منوديه على طلب الشراء
+const tHint = () => { $("tbuy").hidden = !!editId || $("tdept").value !== buyDept() };
+$("tbuy").onclick = () => { $("tdlg").classList.remove("on"); show("buy"); buyDlg(null, $("ttitle").value.trim()) };
 const openEdit = t => taskDlg(t);
-$("tdept").onchange = () => fillWho($("tdept").value, $("twho").value);
+$("tdept").onchange = () => { fillWho($("tdept").value, $("twho").value); tHint() };
 $("addt").onclick = () => taskDlg();
 $("tquick").onclick = e => { const b = e.target.closest("[data-d]"); if (!b) return; const d = new Date(); d.setDate(d.getDate() + +b.dataset.d); $("tshow").value = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") };
-$("schedl").onclick = $("cols").onclick = e => taskAct(e);
+$("schedl").onclick = $("cols").onclick = e => taskAct(e); $("tobuy").onclick = () => show("buy");
 // كل 10 دقايق منعيد الرسم حتى تطلع المهام المجدولة بيومها
-setInterval(() => { if (me) { drawTasks(); if (started) { checkMine(); if (!tourPop()) dayPop() } } }, 600000);
+setInterval(() => { if (me) { drawTasks(); drawBuy(); if (started) { checkMine(); if (!tourPop()) dayPop() } } }, 600000);
 $("tcancel").onclick = () => $("tdlg").classList.remove("on");
 $("tform").onsubmit = async e => {
   e.preventDefault(); const wu = $("twho").value, title = $("ttitle").value.trim(); if (!title) return;
@@ -1473,7 +1725,7 @@ $("tform").onsubmit = async e => {
   $("tdlg").classList.remove("on");
   try {
     const rp = $("trep").value, base = show2 || $("tdue").value || today();
-    if (!old) return await addTask(uid(), { ...(rp ? { rep: rp, rd: +base.slice(8) } : {}), title, dept: $("tdept").value, prio: +$("tprio").value, who: nameOf(wu), whoUid: wu, due: $("tdue").value, showAt: show2, status: "todo", by: me.name, byUid: me.uid, at: Date.now() });
+    if (!old) return await addTask(uid(), { ...(rp ? { rep: rp, rd: +base.slice(8) } : {}), title, dept: $("tdept").value, ...($("tdept").value === buyDept() ? { kind: "task" } : {}), prio: +$("tprio").value, who: nameOf(wu), whoUid: wu, due: $("tdue").value, showAt: show2, status: "todo", by: me.name, byUid: me.uid, at: Date.now() });
     // منحفظ بس اللي تغيّر، وبينكتب بالسجل
     const p = {}, log = [], prio = +$("tprio").value, due = $("tdue").value, flat = s => String(s || "").replace(/\s+/g, " ").trim();
     if (flat(title) !== flat(old.title)) { p.title = title; log.push("النص") }
@@ -1494,6 +1746,7 @@ $("tform").onsubmit = async e => {
 async function taskAct(e) {
   const b = e.target.closest("button[data-id]"); if (!b) return; const d = b.dataset, t = tasks.find(x => x.id === d.id); if (!t) return;
   try {
+    if (d.bb) return buyAct(t, d.bb, b);
     if (d.th) return openTask(t);
     if (d.edit) return openEdit(t);
     if (d.rev) return askReview(t.id, d.rev === "1");
@@ -1522,13 +1775,13 @@ $("rform").onsubmit = async e => {
   } catch (er) { fail("ما انحفظ", er) }
 };
 $("dclose").onclick = () => $("ddlg").classList.remove("on");
-$("dmine").onclick = () => { $("ddlg").classList.remove("on"); showMine() };
-$("daylist").onclick = e => { const b = e.target.closest("[data-open]"), t = b && tasks.find(x => x.id === b.dataset.open); if (t) { $("ddlg").classList.remove("on"); openTask(t) } };
+$("dmine").onclick = () => { $("ddlg").classList.remove("on"); $("dmine").dataset.v ? show("buy") : showMine() };
+$("daylist").onclick = e => { const b = e.target.closest("[data-open]"), t = b && tasks.find(x => x.id === b.dataset.open); if (t) { $("ddlg").classList.remove("on"); isBuy(t) ? goBuy(t) : openTask(t) } };
 $("q").oninput = drawSearch;
 $("results").onclick = e => {
   if (e.target.id === "deeper") { subAllDone(); CH.forEach(([k]) => { chLimit[k] = (chLimit[k] || PAGE_BG) + 100; firstLoad[k] = false; subMsgs(k) }); return }
   const b = e.target.closest(".res"); if (!b) return; if (b.dataset.go) return goMsg(b.dataset.go);
-  const t = tasks.find(x => x.id === b.dataset.task); if (t) openTask(t);
+  const t = tasks.find(x => x.id === b.dataset.task); if (t) isBuy(t) ? goBuy(t) : openTask(t);
 };
 
 /* ================= الملف الشخصي ================= */
@@ -1556,7 +1809,7 @@ $("pform").onsubmit = async e => {
 /* ================= الإدارة ================= */
 function drawAdmin() {
   if (!me || lvl() < 3) return;
-  drawAHr();
+  drawAHr(); drawABuy();
   if (!dirty) {
     draft = clone(cfg);
     // الأقسام القديمة اللي كانت حسب المستوى (مشرفين/مدراء) بتتحول لأشخاص محددين
@@ -1602,9 +1855,9 @@ const navs = () => [...document.querySelectorAll("#admin [data-nav]")];
 $("abar").innerHTML = navs().map((n, i) => `<button type="button" data-i="${i}">${esc(n.dataset.nav)}</button>`).join("");
 let navLock = 0;
 const navMark = i => $("abar").querySelectorAll("button").forEach((b, j) => b.setAttribute("aria-current", i === j));
-$("abar").onclick = e => { const b = e.target.closest("[data-i]"); if (!b) return; const a = $("admin"), n = navs()[+b.dataset.i]; navMark(+b.dataset.i); navLock = Date.now() + 700; a.scrollTo({ top: a.scrollTop + n.getBoundingClientRect().top - $("abar").getBoundingClientRect().height - a.getBoundingClientRect().top - 8, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" }) };
+$("abar").onclick = e => { const b = e.target.closest("[data-i]"); if (!b) return; const a = $("admin"), n = navs()[+b.dataset.i]; navMark(+b.dataset.i); navLock = Date.now() + 1500; a.scrollTo({ top: a.scrollTop + n.getBoundingClientRect().top - $("abar").getBoundingClientRect().height - a.getBoundingClientRect().top - 8, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" }) };
 const navSync = () => { if (Date.now() < navLock) return; const a = $("admin"), y = a.getBoundingClientRect().top + $("abar").offsetHeight + 40, l = navs(); let i = 0; l.forEach((n, j) => { if (n.getBoundingClientRect().top <= y) i = j }); if (a.scrollTop + a.clientHeight >= a.scrollHeight - 4 && a.scrollTop > 0) i = l.length - 1; navMark(i) };
-$("admin").addEventListener("scroll", navSync, { passive: true }); navMark(0);
+$("admin").addEventListener("scroll", navSync, { passive: true }); $("admin").addEventListener("scrollend", () => { navLock = 0 }); navMark(0);
 $("asave").onclick = async () => {
   draft.channels.forEach(c => { c.name = (c.name || "").trim() || "قسم بدون اسم"; if (c.words && !c.words.some(Boolean)) delete c.words });
   try { await updateDoc(dc("config", "main"), { channels: draft.channels, doneRule: draft.doneRule || "all", vis: visMap(draft.channels), acl: aclMap(draft.channels) }); dirty = false; $("adirty").textContent = "✓ انحفظ" }
