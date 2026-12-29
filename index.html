@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl" data-v="9">
+<html lang="ar" dir="rtl" data-v="10">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -102,6 +102,9 @@
   <h4>العطل الرسمية</h4><p>كل عطلة بسطر، بتبلّش بالتاريخ. مثال: 2027-01-01 رأس السنة</p><textarea id="hr_hol" rows="3" aria-label="العطل الرسمية"></textarea>
   <h4>أيام الإجازة السنوية حسب سنين الخدمة</h4>
   <div class="arow"><label class="tm">أول 5 سنين <input id="hr_l1" type="number" min="0" max="365" inputmode="numeric"></label><label class="tm">من 5 لـ 10 <input id="hr_l2" type="number" min="0" max="365" inputmode="numeric"></label><label class="tm">فوق 10 <input id="hr_l3" type="number" min="0" max="365" inputmode="numeric"></label></div>
+  <h4>وثائق الموظفين</h4><div class="arow"><label class="tm">نبّهني قبل ما تخلص الوثيقة أو العقد بـ <input id="hr_da" type="number" min="0" max="365" inputmode="numeric"> يوم</label></div><p>أنواع الوثائق، كل نوع بسطر:</p><textarea id="hr_dt" class="lst" rows="3" aria-label="أنواع الوثائق"></textarea>
+  <h4>العهدة</h4><p>شو بيستلم الموظف عادةً، كل غرض بسطر:</p><textarea id="hr_gt" class="lst" rows="4" aria-label="أنواع العهدة"></textarea>
+  <h4>الغياب غير المبرر</h4><div class="arow"><label class="tm">إنذار خطي بعد <input id="hr_a1" type="number" min="0" max="365" inputmode="numeric"> يوم متفرقة بالسنة</label><label class="tm">أو <input id="hr_a2" type="number" min="0" max="365" inputmode="numeric"> متصلة</label></div><div class="arow"><label class="tm">حد الفصل: فوق <input id="hr_a3" type="number" min="0" max="365" inputmode="numeric"> متفرقة</label><label class="tm">أو فوق <input id="hr_a4" type="number" min="0" max="365" inputmode="numeric"> متصلة</label></div><p>0 = بدون تنبيه. الأرقام من قانون العمل السوري 17 لسنة 2010، المادة 64. القانون ممكن يتغيّر، فاسأل محامي قبل أي قرار.</p>
   <details class="hlp"><summary>شاشة عالباب، حتى يسجّل كل عامل لحاله (اختياري)</summary><p>طالما المشرف عم يسجّل الحضور ما بتلزمك. إذا بدك تشغّلها: 1. من "شخص جديد" اعمل حساب باسم "شاشة الباب"، عامل، وفعّله بس صلاحية "شاشة باب الدوام". 2. افتح التطبيق بهالحساب على تلفون أو تابلت قديم عند الباب، واتركه مفتوح عالشاحن. 3. كل موظف إله رقم سري من 4 أرقام، بتلاقيه بملفه بالموارد البشرية. للخروج من الشاشة: اكبس على الساعة 5 مرات.</p></details>
   <button class="btn" id="hrsave" type="button">💾 حفظ إعدادات الموارد</button> <span id="hrdirty" style="color:var(--red);font-size:14px"></span></div>
  <div class="apanel" id="abuy" data-nav="🛒 المشتريات"><h3>🛒 المشتريات</h3><p>مسؤول المشتريات: <b id="bc_who"></b>. بتحدده من مربعات كل شخص فوق، تحت "الأشخاص". بيوصله كل طلب جديد وتذكير بالناقص، وبيشوف الأسعار والفواتير هو والمدراء بس.</p>
@@ -109,17 +112,21 @@
   <h4>الفئات</h4><p>كل فئة بسطر.</p><textarea id="bc_cats" rows="5" aria-label="فئات المشتريات"></textarea>
   <h4>قسم المشتريات</h4><div class="arow"><select id="bc_dept" aria-label="قسم المشتريات"></select></div>
   <button class="btn" id="bcsave" type="button">💾 حفظ إعدادات المشتريات</button> <span id="bcdirty" style="color:var(--red);font-size:14px"></span></div>
- <div class="apanel" data-nav="⬇️ نسخة إكسل"><h3>⬇️ نسخة إكسل</h3><p>ملف واحد فيه المهام والمشتريات والرسائل والموظفين والدوام والإجازات، كل شي بورقة لحاله. الصور والتسجيلات ما بتدخل بالملف. احفظه عندك كل فترة، لأنه ما في نسخة احتياطية تانية.</p>
+ <div class="apanel" id="aprod" data-nav="⚖️ الإنتاج"><h3>⚖️ ورقة الإنتاج</h3><p>بيعبّيها: <b id="ap_who"></b>. اللي بيسجّل الحضور بتطلعله لحالها، وفيك تغيّر هالشي من مربعات كل شخص فوق، تحت "الأشخاص".</p>
+  <h4>خطوط الإنتاج</h4><p>كل خط إله كل يوم: كم كيلو طلع، وكم هدر، وكم وقف وليش.</p><div id="apl"></div><button class="ghost" id="apadd" type="button">+ خط</button>
+  <h4>أسباب التوقف</h4><p>كل سبب بسطر.</p><textarea id="ap_y" class="lst" rows="5" aria-label="أسباب التوقف"></textarea>
+  <button class="btn" id="apsave" type="button">💾 حفظ إعدادات الإنتاج</button> <span id="apdirty" style="color:var(--red);font-size:14px"></span></div>
+ <div class="apanel" data-nav="⬇️ نسخة إكسل"><h3>⬇️ نسخة إكسل</h3><p>ملف واحد فيه المهام والمشتريات والرسائل والموظفين وملفاتهم والدوام والإجازات والإنتاج، كل شي بورقة لحاله. الصور والتسجيلات ما بتدخل بالملف. احفظه عندك كل فترة، لأنه ما في نسخة احتياطية تانية.</p>
   <div class="arow"><select id="xper" aria-label="المدة"><option value="1">هالشهر</option><option value="3" selected>آخر 3 شهور</option><option value="12">آخر سنة</option><option value="0">من الأول</option></select><button class="btn" id="xgo" type="button">⬇️ جهّز الملف</button></div>
   <p id="xst" aria-live="polite" style="margin:8px 0 0"></p></div>
  <div class="apanel" data-nav="📜 السجل"><h3>📜 سجل العمليات</h3><p>كل حذف، وكل تغيير حالة، وكل تعديل على الأشخاص، بينحفظ هون باسم اللي عمله ووقته. المهام المحذوفة بتقدر ترجّعها.</p>
-  <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="edit_task">✏️ تعديل مهام</option><option value="review">✋ بلّغ إنه خلّص</option><option value="buy">🛒 المشتريات</option><option value="hr">👥 الموارد البشرية</option><option value="member_edit">⚙️ تعديل صلاحيات</option></select>
+  <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="edit_task">✏️ تعديل مهام</option><option value="review">✋ بلّغ إنه خلّص</option><option value="buy">🛒 المشتريات</option><option value="hr">👥 الموارد البشرية</option><option value="prod">⚖️ الإنتاج</option><option value="member_edit">⚙️ تعديل صلاحيات</option></select>
   <div id="alog"></div></div>
 </section>
 </main>
 <nav class="tabs" role="tablist" style="padding-bottom:env(safe-area-inset-bottom)">
  <button role="tab" aria-selected="false" data-v="today" id="todtab" hidden><i aria-hidden="true">🏭</i><span>اليوم</span></button>
- <button role="tab" aria-selected="false" data-v="att" id="atttab" hidden><i aria-hidden="true">🗓</i><span>الحضور</span><b id="attn"></b></button>
+ <button role="tab" aria-selected="false" data-v="att" id="atttab" hidden><i aria-hidden="true" id="attic">🗓</i><span id="attlb">الحضور</span><b id="attn"></b></button>
  <button role="tab" aria-selected="true" data-v="chats"><i aria-hidden="true">💬</i><span>المحادثات</span><b id="unr"></b></button>
  <button role="tab" aria-selected="false" data-v="tasks"><i aria-hidden="true">📌</i><span>المهام</span><b id="mine"></b></button>
  <button role="tab" aria-selected="false" data-v="buy" id="buytab" hidden><i aria-hidden="true">🛒</i><span>المشتريات</span><b id="buyn"></b></button>
@@ -188,6 +195,13 @@
  <div class="end"><button class="btn" id="qsave">حفظ</button><button class="ghost" type="button" id="qcancel">رجوع</button></div>
 </form></div>
 
+<div class="dlg" id="fldlg"><form id="flform" onsubmit="return false">
+ <div class="fh ft"><h3 id="flh">📁 ملف الموظف</h3><button class="small" type="button" id="flclose">✕ إغلاق</button></div>
+ <p id="fls" class="qt"></p>
+ <div id="flb"></div>
+ <div class="end"><button class="ghost" type="button" id="fled">✏️ تعديل معلوماته</button></div>
+</form></div>
+
 <div class="dlg" id="stdlg"><form id="stform">
  <h3 id="sth">👥 موظف جديد</h3>
  <label>الاسم<input id="st_name" maxlength="60" required autocomplete="off"></label>
@@ -200,6 +214,29 @@
  <div class="msg-err" id="sterr"></div>
  <div class="end"><button class="btn">حفظ</button><button class="ghost" type="button" id="stcancel">إلغاء</button></div>
  <div class="end"><button class="ghost" type="button" id="stoff">🚪 ترك العمل</button><button class="ghost" type="button" id="stdel">🗑 حذف</button></div>
+</form></div>
+
+<div class="dlg" id="kdlg"><form id="kform" novalidate>
+ <h3 id="kh"></h3><p id="kt" class="qt"></p>
+ <div id="kb" class="qb0"></div>
+ <div class="att" id="katt"><button class="ghost" type="button" id="kclip">📷 صورة الوثيقة</button><button type="button" id="kmic" hidden></button><small id="khas"></small></div><input type="file" id="kfile" accept="image/*" hidden>
+ <div id="kfileprev" class="fprev"></div>
+ <div class="msg-err" id="kerr"></div>
+ <div class="end"><button class="btn" id="ksave" value="1">حفظ</button><button class="ghost" id="kagain" value="again">+ غرض تاني</button><button class="ghost" type="button" id="kdel">🗑 حذف</button><button class="ghost" type="button" id="kcancel">رجوع</button></div>
+</form></div>
+
+<div class="dlg" id="prdlg"><form id="prform" novalidate>
+ <h3 id="prh"></h3><p id="prt" class="qt"></p>
+ <label class="pk"><input type="checkbox" id="pr_off"> الخط ما اشتغل هاليوم</label>
+ <div id="pr_b" class="qb0">
+  <label>كم كيلو طلع؟<span class="qn"><input id="pr_k" maxlength="12" inputmode="decimal" autocomplete="off" enterkeyhint="next"><b>كيلو</b></span></label>
+  <label>كم كيلو هدر؟ (اختياري)<span class="qn"><input id="pr_w" maxlength="12" inputmode="decimal" autocomplete="off" enterkeyhint="next"><b>كيلو</b></span></label><p id="pr_live" class="okl" aria-live="polite"></p>
+  <label>كم وقف الخط؟<span class="qn"><input id="pr_s" maxlength="4" inputmode="numeric" autocomplete="off" placeholder="0"><b>دقيقة</b></span></label><div class="gch wr" id="pr_sb" role="group" aria-label="وقت التوقف"></div>
+  <div id="pr_yb" class="gch wr" role="group" aria-label="سبب التوقف"></div>
+ </div>
+ <label>ملاحظة (اختياري)<input id="pr_x" maxlength="500" autocomplete="off"></label>
+ <div class="msg-err" id="prerr"></div>
+ <div class="end"><button class="btn" id="prnext" value="next"></button><button class="btn" id="prsave" value="1">حفظ</button><button class="ghost" type="button" id="prdel">🗑 امسح</button><button class="ghost" type="button" id="prcancel">رجوع</button></div>
 </form></div>
 
 <div class="dlg" id="lvdlg"><form id="lvform">
@@ -225,6 +262,7 @@
  <div class="gt"><button type="button" id="gclock" aria-label="الساعة"></button><span id="gdate"></span></div>
  <div id="gwarn"></div><div id="gbox" aria-live="polite"></div><div id="gcode"></div><div id="gphone" aria-live="polite"></div>
  <div class="gf"><button type="button" class="ghost" id="gfull">⛶ ملء الشاشة</button><button type="button" class="ghost" id="gout" hidden>🚪 تسجيل خروج من الجهاز</button></div>
+ <p id="ghelp">هاي شاشة الدوام عند باب المعمل. إذا هاد تلفونك إنت، خبّر المدير يرجّع حسابك حساب عادي من الإدارة.</p>
 </div>
 <div class="dlg" id="ddlg"><form onsubmit="return false">
  <h3>☀️ اليوم عندك</h3>
@@ -249,6 +287,11 @@
  <h3 id="tourh">👋 أهلاً</h3>
  <div id="tourb"></div>
  <div class="end"><button class="btn wide" type="button" id="tourx">تمام، فهمت</button></div>
+</form></div>
+
+<div class="dlg" id="cfdlg"><form onsubmit="return false">
+ <h3 id="cfh"></h3><p id="cft" class="qt"></p>
+ <div class="end"><button class="btn" type="button" id="cfn"></button><button class="ghost" type="button" id="cfy"></button></div>
 </form></div>
 
 <div class="dlg" id="fdlg"><form id="fform">
