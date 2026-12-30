@@ -6,6 +6,8 @@ const FILES = ["./", "app.css", "app.js", "lib.js", "firebase-config.js", "manif
 const VERS = { "./": /data-v="(\d+)"/, "app.css": /^\/\* v(\d+) \*\//, "app.js": /const VER = "(\d+)"/ };
 const abs = f => new URL(f, registration.scope).href;
 const NAME = u => { const p = new URL(u); p.search = p.hash = ""; const h = p.href.replace(/index\.html$/, ""); return FILES.find(f => abs(f) === h) };
+// ومكتبة Firebase إلها رقمها لحالها، ولازم يكون الرقم اللي بدو ياه app.js
+const LIB = [/^\/\* lib (\d+) \*\//, /const LIB = "(\d+)"/];
 let cur = "", busy = null;
 const pages = new Map();   // كل صفحة مفتوحة بتضل على ملفات النسخة اللي فتحت فيها
 
@@ -30,12 +32,13 @@ async function update() {
   }));
   const save = async (c, l) => { for (const x of l) await c.put(abs(x.f), new Response(x.body, { headers: x.h })) };
   if (!got.some(x => x.diff)) { await save(old, got.filter(x => x.tag)); return "same" }
-  const v = Object.entries(VERS).map(([f, re]) => new TextDecoder().decode(got.find(x => x.f === f).body).match(re)?.[1]);
-  if (!v[0] || v.some(x => x !== v[0])) return "mix";
+  const num = (f, re) => new TextDecoder().decode(got.find(x => x.f === f).body).match(re)?.[1];
+  const v = Object.entries(VERS).map(([f, re]) => num(f, re));
+  if (!v[0] || v.some(x => x !== v[0]) || num("lib.js", LIB[0]) !== num("app.js", LIB[1])) return "mix";
   const next = PRE + Math.max(Date.now(), name ? +name.slice(PRE.length) + 1 : 0), c = await caches.open(next);
   await save(c, got); await c.put(DONE, new Response("1")); cur = next;
-  // منترك النسخة اللي قبلها للصفحات المفتوحة هلأ، ومنمسح الأقدم
-  for (const k of await caches.keys()) if (k !== next && k !== name && k !== IMGS) await caches.delete(k);
+  // منترك النسخة اللي قبلها للصفحات المفتوحة هلأ، ومنمسح الأقدم. ما منقرّب على كاش تطبيقات تانية بنفس العنوان
+  for (const k of await caches.keys()) if (k.startsWith(PRE) && k !== next && k !== name) await caches.delete(k);
   return name ? "new" : "first";
 }
 const refresh = () => busy ||= update().finally(() => { busy = null });

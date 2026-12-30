@@ -1,17 +1,20 @@
 // تطبيق تنظيم العمل بالمعمل
 // كل البيانات على Firebase (Auth + Firestore). ما في أي اتصال بـ Claude.
 import { firebaseConfig, APP_NAME, USER_DOMAIN } from "./firebase-config.js";
-import {
+import * as L from "./lib.js";
+const {
   initializeApp, deleteApp,
   initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged,
   updatePassword, EmailAuthProvider, reauthenticateWithCredential, connectAuthEmulator,
   inMemoryPersistence,
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
-  doc, collection, collectionGroup, getDoc, getDocs, getDocsFromServer, setDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, query, where, orderBy, limit, deleteField, serverTimestamp
-} from "./lib.js";
+  doc, collection, collectionGroup, getDoc, getDocs, getDocsFromServer, getDocFromServer, setDoc, updateDoc, onSnapshot, query, where, orderBy, limit
+} = L;
 
 // رقم النسخة: لازم يكون نفسه هون وبأول index.html وبأول app.css، حتى ما تشتغل ملفات من نسختين مع بعض
-const VER = "10";
+const VER = "11";
+// ونسخة مكتبة Firebase اللي بدها ياها (أول سطر بـ lib.js)
+const LIB = "2";
 
 /* ================= إعداد ================= */
 const $ = i => document.getElementById(i);
@@ -20,6 +23,12 @@ const ls = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") };
 const clone = o => JSON.parse(JSON.stringify(o));
+
+// رقم قصير لهالجهاز، بينكتب بالسجل حتى نعرف العملية من أي جهاز إجت
+const DV = ls.get("dv", "") || (v => (ls.set("dv", v), v))(Array.from(crypto.getRandomValues(new Uint8Array(4)), b => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32]).join(""));
+
+// الخطوط والنماذج: بدون كود جوّا الصفحة نفسها، حتى نقدر نمنع أي كود غريب (CSP)
+document.querySelectorAll("form[data-ns]").forEach(f => f.addEventListener("submit", e => e.preventDefault()));
 
 const notConfigured = firebaseConfig.apiKey.startsWith("PASTE");
 const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
@@ -40,6 +49,8 @@ const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, brow
 // إذا هالجهاز فاتح التطبيق من قبل، ما منستنى السيرفر حتى نعرض اللي محفوظ عليه. الصلاحيات بتنفحص من السيرفر مع كل قراءة وكل كتابة بكل الأحوال
 const netFetch = window.fetch;
 if (ls.get("boot", null)) window.fetch = (u, o) => /identitytoolkit|securetoken/.test(u?.url || u) ? Promise.reject(new TypeError("later")) : netFetch(u, o);
+// تسجيل خروج ما كمّل مسح الجهاز (كان في تاب تاني فاتح): منكمّله قبل ما نفتح أي بيانات
+if (ls.get("wipe", 0)) await wipeDisk();
 let fs;
 try { fs = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }) }
 catch { fs = initializeFirestore(app, {}) }
@@ -120,7 +131,18 @@ const label = m => m.text || (m.vs ? "🎤 رسالة صوتية" : "📷 صور
 const keyOf = t => t.msg || "t_" + t.id;
 const taskOf = k => { const f = k.startsWith("t_") ? t => t.id === k.slice(2) : t => t.msg === k; return tasks.find(f) };
 const canEdit = t => (t.status === "todo" || t.status === "doing") && (t.byUid === me.uid || lvl() >= 2);
-const toEmail = u => u.trim().toLowerCase() + "@" + USER_DOMAIN;
+// عنوان الدخول الداخلي: على نطاق المشروع نفسه (firebaseapp.com)، لأنه ملك Google وما حدا بيقدر يسجّله باسمه.
+// الحسابات اللي انعملت قبل النسخة 11 كانت على USER_DOMAIN، فمنجرّبه بعده
+const DOM = cfgFb.authDomain?.endsWith(".firebaseapp.com") ? cfgFb.authDomain : USER_DOMAIN;
+const toEmail = (u, d = DOM) => u.trim().toLowerCase() + "@" + d;
+const badPw = e => /invalid|wrong|not-found|credential/.test(e?.code || "");
+async function signIn(u, p) {
+  try { return await signInWithEmailAndPassword(auth, toEmail(u), p) } catch (e) { if (DOM === USER_DOMAIN || !badPw(e)) throw e }
+  const c = await signInWithEmailAndPassword(auth, toEmail(u, USER_DOMAIN), p);
+  // حساب قديم: منقله على العنوان الجديد إذا إعدادات Firebase بتسمح. إذا لأ، بيضل شغّال متل ما هو
+  await L.updateEmail?.(c.user, toEmail(u)).catch(() => { }); return c;
+}
+const PWMIN = r => r >= 3 ? 10 : 8;
 const validUser = u => /^[a-z0-9._-]{3,30}$/.test(u);
 
 function status(t, link) {
@@ -158,24 +180,28 @@ function enter(id, a) {
   const want = ls.get("fac_" + id, "");
   FID = facs.some(f => f.id === want) ? want : facs[0].id;
   me = { uid: id, ...memb.find(x => x.fid === FID) };
-  drawFacs(); saveBoot();
+  drawFacs(); saveBoot(); opResume();
   seen = ls.get("seen_" + FID + "_" + id, {});
   ch = ls.get("ch_" + FID + "_" + id, "general");
   $("gate").classList.remove("on");
-  $("me").textContent = me.name;
+  $("me").textContent = me.name; drLoad("txt"); drLoad("ntxt");
+  // منطلب من المتصفح ما يمسح اللي محفوظ لما تمتلي ذاكرة التلفون
+  if (!ls.get("keep", 0)) { ls.set("keep", 1); navigator.storage?.persist?.().catch(() => { }) }
   start();
 }
 onAuthStateChanged(auth, async u => {
   window.fetch = netFetch;
   if (settingUp) return;
   stopAll();
-  if (!u) { me = null; ls.set("boot", null); await showLogin(); return }
+  if (!u) { const was = me; me = null; ls.set("boot", null); if (leaving) return wipe(); if (was) return location.reload(); await showLogin(); return }
+  // حدا تاني فات على نفس الجهاز بدون ما اللي قبله يسجّل خروج: منمسح اللي كان محفوظ
+  if (ls.get("last", u.uid) !== u.uid) { ls.set("last", u.uid); ls.set("wipe", 1); return location.reload() } ls.set("last", u.uid);
   // فتح سريع: من آخر مرة انفتح فيها على هالجهاز، والتأكيد من السيرفر بيجي من وراه
   const b = ls.get("boot", null), fast = b?.u === u.uid && b.facs?.length > 0 && b.facs.every(f => b.mine?.some(m => m.fid === f.id && m.active));
   if (fast) enter(u.uid, b); else status("جاري التحميل…");
   try {
     const a = await loadAcc(u.uid); if (auth.currentUser?.uid !== u.uid) return;
-    if (a.err) { await signOut(auth); $("lerr").textContent = a.err; return }
+    if (a.err) { ls.set("why", a.err); leaving = true; await signOut(auth); return }
     if (!fast) return enter(u.uid, a);
     if (a.cached) return;
     owner = a.owner; facs = a.facs; memb = a.mine; saveBoot();
@@ -184,10 +210,28 @@ onAuthStateChanged(auth, async u => {
   } catch (e) { if (!fast) { await showLogin(); fail("ما قدرت أحمّل حسابك", e) } }
 });
 
+// مسح كل بيانات المعمل عن الجهاز: قاعدة البيانات المحفوظة، والصور، والإعدادات. بيضل بس حجم الكتابة ورقم الجهاز
+var leaving = false;
+async function wipeDisk() {
+  try { await caches.delete("ma3mal-img") } catch { }
+  try { Object.keys(localStorage).filter(k => !/^(fz|dv|why|wipe|tour_.*)$/.test(k)).forEach(k => localStorage.removeItem(k)) } catch { }
+  let ok = true;
+  try {
+    const l = indexedDB.databases ? (await indexedDB.databases()).map(d => d.name) : [`firestore/[DEFAULT]/${cfgFb.projectId}/main`];
+    await Promise.all(l.filter(n => n?.startsWith("firestore/")).map(n => new Promise(r => { const q = indexedDB.deleteDatabase(n), t = setTimeout(() => { ok = false; r() }, 4000); q.onsuccess = q.onerror = () => { clearTimeout(t); r() } })));
+  } catch { }
+  if (ok) ls.set("wipe", 0);
+}
+async function wipe() {
+  ls.set("wipe", 1); gate("box", "<p>⏳ عم نمسح بيانات المعمل عن هالجهاز…</p>");
+  try { await Promise.race([L.terminate?.(fs), new Promise(r => setTimeout(r, 3000))]) } catch { }
+  await wipeDisk(); location.reload();
+}
+
 async function showLogin() {
   let setup = true;
   try { setup = (await getDoc(doc(fs, "meta", "setup"))).exists() } catch { }
-  gate(setup ? "loginf" : "setupf");
+  gate(setup ? "loginf" : "setupf"); $("lerr").textContent = ls.get("why", "") || ""; ls.set("why", "");
   status("");
 }
 
@@ -195,7 +239,7 @@ $("loginf").onsubmit = async e => {
   e.preventDefault(); lastTap = 0; $("lerr").textContent = "";
   const u = $("lu").value.trim().toLowerCase();
   if (!validUser(u)) { $("lerr").textContent = "اليوزر نيم لازم يكون بالإنجليزي (أحرف وأرقام)."; return }
-  try { await signInWithEmailAndPassword(auth, toEmail(u), $("lp").value); $("lp").value = "" }
+  try { await signIn(u, $("lp").value); $("lp").value = "" }
   catch (er) { $("lerr").textContent = /invalid|wrong|not-found|credential/.test(er.code || "") ? "اليوزر نيم أو كلمة السر غلط." : /too-many/.test(er.code || "") ? "محاولات كتير، استنى شوي وجرّب." : "ما قدرت أدخل: " + (er.message || er) }
 };
 
@@ -203,12 +247,13 @@ $("setupf").onsubmit = async e => {
   e.preventDefault(); $("serr").textContent = "";
   const name = $("sn").value.trim(), u = $("su").value.trim().toLowerCase(), p = $("sp").value;
   if (!validUser(u)) { $("serr").textContent = "اليوزر نيم: 3 أحرف عالأقل، بالإنجليزي، أحرف وأرقام و . _ - بس."; return }
+  if (p.length < PWMIN(3)) { $("serr").textContent = `كلمة السر ${PWMIN(3)} أحرف عالأقل، لأن هاد حساب المدير.`; return }
   if (p !== $("sp2").value) { $("serr").textContent = "كلمتين السر مش متطابقين."; return }
   settingUp = true;
   try {
     const cred = await createUserWithEmailAndPassword(auth, toEmail(u), p);
     const b = writeBatch(fs), f = "f" + uid();
-    b.set(doc(fs, "users", cred.user.uid), { name, username: u, owner: true, createdAt: Date.now() });
+    b.set(doc(fs, "users", cred.user.uid), { name, username: u, owner: true, createdAt: Date.now() }); b.set(doc(fs, "logins", u), { uid: cred.user.uid });
     newFactoryOps(b, f, APP_NAME, { uid: cred.user.uid, name, username: u });
     b.set(doc(fs, "meta", "setup"), { at: Date.now(), by: cred.user.uid });
     await b.commit();
@@ -216,10 +261,21 @@ $("setupf").onsubmit = async e => {
   } catch (er) { settingUp = false; $("serr").textContent = /email-already/.test(er.code || "") ? "اليوزر نيم مستخدم." : "ما زبط الإعداد: " + (er.message || er) }
 };
 
+/* ================= تنظيف اللي بيجي من قاعدة البيانات ================= */
+// كل رسالة ومهمة بتمر من هون قبل ما تنعرض: إذا في حقل نوعه غلط ما بتوقف الصفحة، وما بيدخل منه كود
+const mapOf = v => v && typeof v === "object" && !Array.isArray(v) ? v : {};
+const fix = (o, str, n) => { str.forEach(k => { if (k in o && typeof o[k] !== "string") o[k] = typeof o[k] === "number" ? String(o[k]) : "" }); n.forEach(k => { if (k in o && !Number.isFinite(o[k])) o[k] = 0 }); return o };
+const cM = (id, d, pend = false) => { const m = fix({ ...d, id, pend }, ["ch", "uid", "who", "text", "parent", "ttl", "fileId", "deletedBy"], ["at", "vs", "deletedAt"]), r = mapOf(m.react); m.react = Object.fromEntries(RX.filter(e => Array.isArray(r[e])).map(e => [e, r[e].filter(u => typeof u === "string")])); return m };
+const cT = (id, d) => {
+  const t = fix({ ...d, id }, ["title", "dept", "status", "who", "whoUid", "due", "showAt", "rep", "by", "byUid", "msg", "startBy", "doneBy", "reviewBy", "editBy", "deletedBy", "unit", "cat", "forD", "why", "note", "fileId", "sup", "eta", "end", "kind"], ["at", "startAt", "doneAt", "reviewAt", "editAt", "deletedAt", "buyAt", "qty", "vs", "rd", "rn"]);
+  t.prio = [1, 2, 3].includes(t.prio) ? t.prio : 1; if (t.unit) t.unit = t.unit.replace(/[<>&"'`]/g, "").slice(0, 20);
+  if ("rc" in t) t.rc = Object.fromEntries(Object.entries(mapOf(t.rc)).map(([k, r]) => [k, fix({ ...mapOf(r) }, ["by", "uid", "sup", "who", "n", "f", "x", "why"], ["q", "at", "xAt", "vs"])])); return t;
+};
+
 /* ================= الاشتراكات ================= */
 let logs = [];
 function stopAll() {
-  logs = []; unsubs.forEach(f => f()); unsubs = [];
+  logs = []; ops = []; drawSync.b = 0; unsubs.forEach(f => f()); unsubs = [];
   Object.values(chanSubs).forEach(o => Object.values(o).forEach(f => f())); chanSubs = {};
   Object.values(extraSubs).forEach(f => f()); extraSubs = {}; extra = {}; thrSub?.(); thrSub = null; thrMsgs = [];
   msgsBy = {}; tasksBy = {}; msgs = []; tasks = []; users = {}; openReady = {}; firstLoad = {}; chLimit = {}; doneLim = {}; logOn = false; started = false; hrOff(); gateStop(); Object.keys(fileCache).forEach(k => { if (/^(sd|inv|note)_/.test(k)) delete fileCache[k] }); cfgReady = false; cfg = clone(DEF); CH = [];
@@ -231,7 +287,7 @@ function start() {
   status("");
   unsubs.push(onSnapshot(dc("members", me.uid), s => {
     if (!s.exists() && s.metadata.fromCache) return;
-    if (!s.exists() || !s.data().active) { $("lerr").textContent = "حسابك موقوف أو انحذف. احكي مع المدير."; signOut(auth); return }
+    if (!s.exists() || !s.data().active) { ls.set("why", "حسابك موقوف أو انحذف. احكي مع المدير."); leaving = true; signOut(auth); return }
     const d = s.data();
     me = { uid: me.uid, ...d }; $("me").textContent = me.name;
     memb = memb.map(m => m.fid === FID ? { fid: FID, ...d } : m); saveBoot();
@@ -245,12 +301,16 @@ function start() {
     count(s); users = {}; s.docs.forEach(d => users[d.id] = { id: d.id, ...d.data() });
     drawTasks(); drawMsgs(); drawHr(); if (!dirty) drawAdmin(); if (!started) onReady();
   }, e => fail("خطأ بتحميل الأشخاص", e)));
-  updateDoc(dc("members", me.uid), { lastSeen: Date.now() }).catch(() => { });
 }
 // السجل بينحمّل بس لما المدير يفتح شاشة الإدارة
 function subLog() {
   if (logOn || lvl() < 3) return; logOn = true;
-  unsubs.push(onSnapshot(query(col("log"), orderBy("at", "desc"), limit(100)), s => { count(s); logs = s.docs.map(d => ({ id: d.id, ...d.data() })); drawLog() }, e => fail("خطأ بتحميل السجل", e)));
+  let old = [], asked = false; const f = FID;
+  // مرتّب على وقت السيرفر. سطور النسخ القديمة ما إلها وقت سيرفر، فمنجيبها مرة إذا في مكان
+  unsubs.push(onSnapshot(query(col("log"), orderBy("st", "desc"), limit(200)), s => {
+    count(s); const l = s.docs.map(d => ({ id: d.id, ...d.data() })); logs = [...l, ...old]; drawLog();
+    if (l.length < 200 && !asked) { asked = true; getDocs(query(col("log"), orderBy("at", "desc"), limit(100))).then(q => { count(q); if (f !== FID || !me) return; old = q.docs.map(d => ({ id: d.id, ...d.data() })).filter(x => !x.st); logs = [...l, ...old]; drawLog() }).catch(() => { }) }
+  }, e => fail("خطأ بتحميل السجل", e)));
 }
 
 // اشتراك لكل قسم ظاهر: رسائله ومهامه المفتوحة. المنجزة بتنحمّل لما ينفتح القسم أو لوحة المهام
@@ -268,7 +328,7 @@ function subMsgs(k) {
   chanSubs[k].m = onSnapshot(query(col("messages"), where("ch", "==", k), orderBy("at", "desc"), limit(chLimit[k])), { includeMetadataChanges: true }, s => {
     count(s);
     const before = new Set((msgsBy[k] || []).map(m => m.id));
-    msgsBy[k] = s.docs.map(d => ({ id: d.id, ...d.data(), pend: d.metadata.hasPendingWrites }));
+    msgsBy[k] = s.docs.map(d => cM(d.id, d.data(), d.metadata.hasPendingWrites));
     const fresh = firstLoad[k] ? msgsBy[k].filter(m => !before.has(m.id) && m.uid !== me.uid && !m.deleted) : [];
     firstLoad[k] = true;
     rebuild();
@@ -277,13 +337,13 @@ function subMsgs(k) {
 }
 function subOpen(k) {
   chanSubs[k].o = onSnapshot(query(col("tasks"), where("dept", "==", k), where("status", "in", ["todo", "doing"])), s => {
-    count(s); tasksBy[k].open = s.docs.map(d => ({ id: d.id, ...d.data() })); openReady[k] = true; rebuildTasks(); onReady();
+    count(s); tasksBy[k].open = s.docs.map(d => cT(d.id, d.data())); openReady[k] = true; rebuildTasks(); onReady();
   }, e => fail("خطأ بتحميل مهام " + chName(k), e));
 }
 function subDone(k) {
   if (!chanSubs[k] || chanSubs[k].d) return;
   chanSubs[k].d = onSnapshot(query(col("tasks"), where("dept", "==", k), where("status", "==", "done"), orderBy("doneAt", "desc"), limit(doneLim[k] || DONE_PAGE)), s => {
-    count(s); tasksBy[k].done = s.docs.map(d => ({ id: d.id, ...d.data() })); rebuildTasks();
+    count(s); tasksBy[k].done = s.docs.map(d => cT(d.id, d.data())); rebuildTasks();
   }, e => fail("خطأ بتحميل المهام المنجزة " + chName(k), e));
 }
 function moreDone(k) { doneLim[k] = (doneLim[k] || DONE_PAGE) + 40; chanSubs[k]?.d?.(); if (chanSubs[k]) delete chanSubs[k].d; subDone(k) }
@@ -291,7 +351,7 @@ const subAllDone = () => CH.forEach(c => subDone(c[0]));
 // رسالة قديمة مش محمّلة (مثلاً وصلها رد جديد): منجيبها لحالها
 function need(id) {
   if (!id || id.startsWith("t_") || extraSubs[id] || Object.keys(extraSubs).length > 40 || msgs.some(m => m.id === id)) return;
-  extraSubs[id] = onSnapshot(dc("messages", id), s => { count(s); if (s.exists()) { extra[id] = { id, ...s.data() }; rebuild() } }, () => { });
+  extraSubs[id] = onSnapshot(dc("messages", id), s => { count(s); if (s.exists()) { extra[id] = cM(id, s.data()); rebuild() } }, () => { });
 }
 function rebuild() {
   const all = new Map();
@@ -384,7 +444,12 @@ function dayPop() {
 
 /* ================= السجل والمعامل ================= */
 // كل عملية مهمة بتنكتب بالسجل باسم صاحبها، بنفس دفعة الحفظ
-function logOp(b, act, extra = {}) { b.set(dc("log", uid()), { at: Date.now(), uid: me.uid, who: me.name, act, ...extra }) }
+// at = ساعة الجهاز، st = ساعة السيرفر لما وصلت، dv = رقم الجهاز. بترجّع رقم السطر (lg): العمليات الحساسة ما بينقبل حفظها بدونه
+const cutS = (s, n) => String(s ?? "").slice(0, n);
+function logOp(b, act, extra = {}) {
+  const { id = uid(), ...x } = extra; for (const k of ["title", "to", "why"]) if (k in x) x[k] = cutS(x[k], k === "title" ? 300 : 600);
+  b.set(dc("log", id), { at: Date.now(), st: serverTimestamp(), uid: me.uid, who: me.name, act, dv: DV, ...x }); return id;
+}
 function newFactoryOps(b, f, fname, who) {
   b.set(doc(fs, "factories", f), { name: fname, at: Date.now(), by: who.uid });
   b.set(doc(fs, "factories", f, "members", who.uid), { uid: who.uid, name: who.name, username: who.username, role: 3, perms: {}, active: true, createdAt: Date.now() });
@@ -408,18 +473,86 @@ $("fform").onsubmit = async e => {
   newFactoryOps(b, f, n, { uid: me.uid, name: me.name, username: me.username });
   try { await b.commit(); ls.set("fac_" + me.uid, f); ls.set("boot", null); location.reload() } catch (er) { $("ferr").textContent = "ما انعمل: " + (er.message || er) }
 };
-const ACT = { status: "غيّر حالة", done: "✅ علّم تم", reopen: "↩️ رجّع مهمة", del_task: "🗑 حذف مهمة", restore: "♻️ استرجع مهمة", del_msg: "🗑 حذف رسالة", new_task: "📌 مهمة جديدة", edit_task: "✏️ عدّل مهمة", review: "✋ بلّغ إنه خلّص", unreview: "↩️ قال لسا ما خلصت", mach: "🏭 غيّر حالة ماكينة", shift: "🔄 سلّم وردية", shift_edit: "✏️ عدّل تسليم وردية", shift_recv: "✋ استلم وردية", staff_add: "👥 ضاف موظف", staff_edit: "👥 عدّل موظف", staff_del: "👥 حذف موظف", leave_new: "🌴 طلب إجازة", leave_ok: "🌴 وافق على إجازة", leave_no: "🌴 رفض إجازة", leave_x: "🌴 ألغى إجازة", staff_time: "🕗 عدّل وقت دوام", staff_doc: "📄 وثيقة موظف", staff_item: "🧰 عهدة موظف", staff_warn: "✍️ إنذار موظف", prod_edit: "⚖️ عدّل ورقة إنتاج", prod_cfg: "⚙️ عدّل إعدادات الإنتاج", att_edit: "🗓 عدّل حضور يوم مضى", hr_cfg: "⚙️ عدّل إعدادات الموارد البشرية", buy_new: "🛒 طلب شراء", buy_st: "🛒 المورد والموعد", buy_in: "📦 سجّل استلام", buy_out: "↩️ سجّل مرتجع", buy_rx: "🗑 شطب استلام", buy_price: "💰 كتب سعر", buy_done: "✅ سكّر طلب شراء", buy_x: "✖️ ألغى طلب شراء", buy_cfg: "⚙️ عدّل إعدادات المشتريات", member_add: "👤 ضاف شخص", member_edit: "⚙️ عدّل صلاحيات", member_off: "⏸ وقّف/فعّل شخص", member_del: "🗑 شال شخص" };
+const ACT = { att: "🗓 سجّل حضور", shift_move: "🔄 نقل بين الورديات", chan_cfg: "🗂 عدّل الأقسام", member_name: "✏️ غيّر اسم شخص", status: "غيّر حالة", done: "✅ علّم تم", reopen: "↩️ رجّع مهمة", del_task: "🗑 حذف مهمة", restore: "♻️ استرجع مهمة", del_msg: "🗑 حذف رسالة", new_task: "📌 مهمة جديدة", edit_task: "✏️ عدّل مهمة", review: "✋ بلّغ إنه خلّص", unreview: "↩️ قال لسا ما خلصت", mach: "🏭 غيّر حالة ماكينة", shift: "🔄 سلّم وردية", shift_edit: "✏️ عدّل تسليم وردية", shift_recv: "✋ استلم وردية", staff_add: "👥 ضاف موظف", staff_edit: "👥 عدّل موظف", staff_del: "👥 حذف موظف", leave_new: "🌴 طلب إجازة", leave_ok: "🌴 وافق على إجازة", leave_no: "🌴 رفض إجازة", leave_x: "🌴 ألغى إجازة", staff_time: "🕗 عدّل وقت دوام", staff_doc: "📄 وثيقة موظف", staff_item: "🧰 عهدة موظف", staff_warn: "✍️ إنذار موظف", prod_edit: "⚖️ عدّل ورقة إنتاج", prod_cfg: "⚙️ عدّل إعدادات الإنتاج", att_edit: "🗓 عدّل حضور يوم مضى", hr_cfg: "⚙️ عدّل إعدادات الموارد البشرية", buy_new: "🛒 طلب شراء", buy_st: "🛒 المورد والموعد", buy_in: "📦 سجّل استلام", buy_out: "↩️ سجّل مرتجع", buy_rx: "🗑 شطب استلام", buy_price: "💰 كتب سعر", buy_done: "✅ سكّر طلب شراء", buy_x: "✖️ ألغى طلب شراء", buy_cfg: "⚙️ عدّل إعدادات المشتريات", member_add: "👤 ضاف شخص", member_edit: "⚙️ عدّل صلاحيات", member_off: "⏸ وقّف/فعّل شخص", member_del: "🗑 شال شخص" };
+// الوقت اللي منعرضه هو وقت السيرفر. إذا بعيد عن ساعة الجهاز: يا كان بدون نت، يا ساعته غلط، فمنعرض الاتنين
+const lt = l => l.st?.toMillis?.() || +l.at || 0, late = l => l.st?.toMillis && Math.abs(l.st.toMillis() - (+l.at || 0)) > 6e5;
 function drawLog() {
   if (!me || lvl() < 3) return;
   const f = $("lfilter").value;
-  const list = logs.filter(l => !f || l.act === f || (f === "del" && /^del_/.test(l.act)) || (f === "hr" && /^(staff|leave|hr|att)_/.test(l.act)) || (f === "buy" && /^buy_/.test(l.act)) || (f === "prod" && /^prod_/.test(l.act)));
-  $("alog").innerHTML = list.length ? list.slice(0, 100).map(l => `<div class="lrow"><b>${esc(l.who)}</b> ${ACT[l.act] || esc(l.act)}${l.title ? `: <span class="lt">${esc(String(l.title).slice(0, 120))}</span>` : ""}${l.to ? ` ← ${esc(l.to)}` : ""}${l.ch ? ` <small># ${esc(chName(l.ch))}</small>` : ""} <small>${fmt(l.at)}</small>${l.act === "del_task" && l.task ? ` <button class="small" data-restore="${esc(l.task)}" data-prev="${esc(l.prev || "todo")}">♻️ استرجاع</button>` : ""}</div>`).join("") : `<div class="lrow">ما في عمليات لسا.</div>`;
+  const list = logs.filter(l => f ? false : l.act !== "att").concat(!f ? [] : logs.filter(l => l.act === f || (f === "del" && /^del_/.test(l.act)) || (f === "hr" && /^(staff|leave|hr|att|shift)_/.test(l.act)) || (f === "att" && /^(att|att_edit|shift_move)$/.test(l.act)) || (f === "member_edit" && /^(member|chan)_/.test(l.act)) || (f === "buy" && /^buy_/.test(l.act)) || (f === "prod" && /^prod_/.test(l.act))));
+  $("alog").innerHTML = list.length ? list.slice(0, 100).map(l => `<div class="lrow"><b>${esc(l.who)}</b> ${ACT[l.act] || esc(l.act)}${l.title ? `: <span class="lt">${esc(String(l.title).slice(0, 120))}</span>` : ""}${l.to ? ` ← ${esc(l.to)}` : ""}${l.ch ? ` <small># ${esc(chName(l.ch))}</small>` : ""} ${l.why ? ` <span class="lt">(السبب: ${esc(l.why)})</span>` : ""} <small>${fmt(lt(l))}${late(l) ? ` · <span class="bad">ساعة الجهاز وقتها: ${fmt(l.at)}</span>` : ""}${typeof l.dv === "string" ? ` · 📱 ${esc(l.dv)}` : ""}</small>${l.act === "del_task" && l.task ? ` <button class="small" data-restore="${esc(l.task)}" data-prev="${esc(l.prev || "todo")}">♻️ استرجاع</button>` : ""}</div>`).join("") : `<div class="lrow">ما في عمليات لسا.</div>`;
 }
 $("lfilter").onchange = drawLog;
 $("alog").onclick = async e => {
   const b = e.target.closest("[data-restore]"); if (!b) return;
-  try { const t = await getDoc(dc("tasks", b.dataset.restore)); const w = writeBatch(fs); w.update(dc("tasks", b.dataset.restore), { status: b.dataset.prev, deletedBy: "", deletedUid: "", deletedAt: 0 }); logOp(w, "restore", { title: t.data()?.title || "", ch: t.data()?.dept || "", task: b.dataset.restore }); await w.commit(); b.remove() }
+  try { const t = await getDoc(dc("tasks", b.dataset.restore)); const w = writeBatch(fs); w.update(dc("tasks", b.dataset.restore), { status: b.dataset.prev, deletedBy: "", deletedUid: "", deletedAt: 0, lg: b.dataset.lg = uid() }); logOp(w, "restore", { id: b.dataset.lg, title: t.data()?.title || "", ch: t.data()?.dept || "", task: b.dataset.restore }); await w.commit(); b.remove() }
   catch (er) { fail("ما انسترجعت", er) }
+};
+
+/* ================= حفظ العمليات ================= */
+// كل عملية حفظ بتضل مكتوبة على الجهاز لحد ما يرد السيرفر: w = بالانتظار، b = رفضها. هيك ما بيضيع شي بالسكت، حتى لو تسكّر التطبيق
+const DEL = L.deleteField(), STS = L.serverTimestamp(), deleteField = () => DEL, serverTimestamp = () => STS;
+let ops = [], okAt = 0, attOk = 0; const opMem = {};
+const opK = id => `op_${FID}_${me?.uid}_${id}`;
+const opEnc = W => JSON.stringify(W.filter(x => !/\/files\/|\/sdocs\//.test(x[1])), function (k, v) { const o = this[k]; return o === DEL ? { "~": "d" } : o === STS ? { "~": "t" } : typeof v === "string" && v.length > 30000 ? undefined : v });
+const opDec = s => JSON.parse(s, (k, v) => v && v["~"] === "d" ? DEL : v && v["~"] === "t" ? STS : v);
+// كل الكتابة بتمر من هون. o.quiet = شي صغير (تفاعل) ما بيستاهل يطلع بالقائمة
+function writeBatch() {
+  const b = L.writeBatch(fs), W = [], o = {
+    set(r, d, x) { x ? b.set(r, d, x) : b.set(r, d); W.push(["s", r.path, d, x?.merge ? 1 : 0]); return o },
+    update(r, d) { b.update(r, d); W.push(["u", r.path, d]); return o },
+    delete(r) { b.delete(r); W.push(["d", r.path]); return o },
+    commit() { const p = b.commit(); return o.quiet || !me ? p : opTrack(W, p) }
+  }; return o;
+}
+function opName(W) {
+  const l = W.find(x => /\/log\//.test(x[1]))?.[2]; if (l) return `${ACT[l.act] || l.act}${l.title ? ": " + l.title : ""}${l.to ? " ← " + l.to : ""}`;
+  const m = W.find(x => /\/messages\//.test(x[1]))?.[2]; if (m) return "💬 رسالة: " + label(m); if (W.some(x => /\/attend\//.test(x[1]))) return "🗓 الحضور";
+  return W.some(x => /\/prod\//.test(x[1])) ? "⚖️ ورقة الإنتاج" : "تعديل";
+}
+function opTrack(W, p, op0) {
+  // p = المستند اللي منسأل عنه السيرفر إذا انسكّر التطبيق قبل الجواب: سطر السجل، وإلا الرسالة نفسها
+  const op = op0 || { id: uid(), t: cutS(opName(W), 300), p: (W.find(x => /\/log\//.test(x[1])) || W.find(x => /\/messages\//.test(x[1]) && x[0] === "s") || W.find(x => x[0] === "s" && !x[3] && !/\/files\//.test(x[1])))?.[1] || "", a: W.some(x => /\/attend\/\d/.test(x[1])) ? 1 : 0, big: W.some(x => /\/files\/|\/sdocs\//.test(x[1]) || String(x[2]?.data || "").length > 30000) ? 1 : 0, w: opEnc(W) };
+  op.s = "w"; op.at = Date.now(); delete op.e; opMem[op.id] = W; if (!ops.includes(op)) ops.push(op); const k = opK(op.id); ls.set(k, op); setTimeout(() => { drawSync(); if (op.a) attLine() }, 1300);
+  p.then(() => opOk(op, k), e => opBad(op, k, e)); return p;
+}
+function opOk(op, k = opK(op.id)) { try { localStorage.removeItem(k) } catch { } delete opMem[op.id]; ops = ops.filter(o => o !== op); okAt = Date.now(); if (op.a) attOk = Date.now(); drawSync(); setTimeout(drawSync, 2100); if (op.a) attLine() }
+function opBad(op, k, e) { op.s = "b"; op.e = /permission/i.test(e?.code || "") ? "السيرفر رفضها. يا ما عندك صلاحية، يا حدا غيّر نفس الشي قبلك." : e?.code === "lost" ? "ما وصلت للسيرفر." : "ما زبطت: " + cutS(e?.message || e, 150); ls.set(k, op); drawSync(); if (me && op.a) drawAtt() }
+// عند الفتح: عمليات من مرة ماضية ما عرفنا جوابها. Firebase بيبعتها لحاله أول ما يجي النت، وبعدها منسأل السيرفر عن كل وحدة
+async function opResume() {
+  const f = FID, u = me.uid, pre = opK(""); ops = [];
+  try { ops = Object.keys(localStorage).filter(k => k.startsWith(pre)).map(k => ls.get(k, null)).filter(Boolean).sort((a, b) => a.at - b.at) } catch { }
+  const same = () => me?.uid === u && FID === f, W = ops.filter(o => o.s === "w"); drawSync(); if (!W.length || !L.waitForPendingWrites) return;
+  try { await L.waitForPendingWrites(fs) } catch { return } if (!same()) return;
+  for (const op of W) {
+    const k = opK(op.id); if (!op.p) { opOk(op, k); continue }
+    try { const s = await getDocFromServer(doc(fs, op.p)); if (!same()) return; s.exists() ? opOk(op, k) : opBad(op, k, { code: "lost" }) }
+    catch (e) { if (!same()) return; if (/permission/i.test(e.code || "")) opBad(op, k, { code: "lost" }) }
+  }
+}
+function opRetry(op) {
+  const W = opMem[op.id] || opDec(op.w), b = L.writeBatch(fs), at = p => doc(fs, p);
+  W.forEach(([k, p, d, m]) => k === "s" ? m ? b.set(at(p), d, { merge: true }) : b.set(at(p), d) : k === "u" ? b.update(at(p), d) : b.delete(at(p)));
+  opTrack(W, b.commit(), op).catch(() => { }); drawSync();
+}
+const opBig = op => op.big && !opMem[op.id];
+function drawSync() {
+  const el = $("sync"), w = ops.filter(o => o.s === "w" && Date.now() - o.at > 1200), b = ops.filter(o => o.s === "b"), ok = !w.length && !b.length && Date.now() - okAt < 2000;
+  el.hidden = !me || (!w.length && !b.length && !ok); el.className = b.length ? "bad" : w.length ? "wait" : "ok";
+  el.textContent = b.length ? `✕ ${b.length}` : w.length ? `⏳ ${w.length}` : "✓"; el.setAttribute("aria-label", b.length ? `${b.length} عمليات ما انحفظت` : w.length ? `${w.length} عمليات بانتظار النت` : "انحفظ");
+  if (b.length > (drawSync.b || 0)) toast("🔴 في شي ما انحفظ", b[b.length - 1].t, syncOpen); drawSync.b = b.length;
+  if ($("sdlg").classList.contains("on")) syncList();
+}
+function syncList() {
+  const w = ops.filter(o => o.s === "w"), b = ops.filter(o => o.s === "b");
+  $("slist").innerHTML = (b.length ? `<h4 class="bad">🔴 ما انحفظت (${b.length})</h4>` + b.map(o => `<div class="opr"><b>${esc(o.t)}</b><small>${fmt(o.at)} · ${esc(o.e || "")}${opBig(o) ? " فيها صورة أو صوت، فلازم تعملها من جديد." : ""}</small><div class="acts">${opBig(o) ? "" : `<button type="button" class="go" data-re="${esc(o.id)}">🔄 جرّب مرة تانية</button>`}<button type="button" data-rm="${esc(o.id)}">🗑 شيلها</button></div></div>`).join("") : "") +
+    (w.length ? `<h4>⏳ محفوظة عالجهاز، وبتوصل لحالها لما يرجع النت (${w.length})</h4>` + w.map(o => `<div class="opr"><b>${esc(o.t)}</b><small>${fmt(o.at)}</small></div>`).join("") : "") || `<p class="okl">✓ كل شي محفوظ على السيرفر.</p>`;
+}
+const syncOpen = () => { syncList(); $("sdlg").classList.add("on") };
+$("sync").onclick = syncOpen; $("sclose").onclick = () => $("sdlg").classList.remove("on");
+$("slist").onclick = e => {
+  const b = e.target.closest("button"), op = b && ops.find(o => o.id === (b.dataset.re || b.dataset.rm)); if (!op) return; if (b.dataset.re) return opRetry(op);
+  if (!twoTap(b, "متأكد؟ بتروح نهائياً")) return; try { localStorage.removeItem(opK(op.id)) } catch { } ops = ops.filter(o => o !== op); drawSync(); syncList();
 };
 
 /* ================= التنبيهات ================= */
@@ -602,11 +735,11 @@ function closeThread() {
 }
 function openThread(id) {
   if (openT !== id) {
-    thrSub?.(); thrMsgs = []; clearFile("t"); openT = id;
+    thrSub?.(); thrMsgs = []; clearFile("t"); $("ttxt").value = ""; openT = id;
     // كل ردود هالنقاش، حتى القديمة
-    thrSub = onSnapshot(query(col("messages"), where("ch", "==", ch), where("parent", "==", id), limit(200)), { includeMetadataChanges: true }, s => { count(s); thrMsgs = s.docs.map(d => ({ id: d.id, ...d.data(), pend: d.metadata.hasPendingWrites })); rebuild() }, e => fail("خطأ بتحميل الردود", e));
+    thrSub = onSnapshot(query(col("messages"), where("ch", "==", ch), where("parent", "==", id), limit(200)), { includeMetadataChanges: true }, s => { count(s); thrMsgs = s.docs.map(d => cM(d.id, d.data(), d.metadata.hasPendingWrites)); rebuild() }, e => fail("خطأ بتحميل الردود", e));
   }
-  need(id); $("thread").classList.add("on"); drawThread(); if (matchMedia("(min-width:801px)").matches) $("ttxt").focus();
+  need(id); $("thread").classList.add("on"); drLoad("ttxt"); drawThread(); if (matchMedia("(min-width:801px)").matches) $("ttxt").focus();
 }
 // فتح نقاش من أي شاشة، والرجعة لنفس الشاشة لما ينسكّر
 function openKey(key, dept) {
@@ -625,7 +758,7 @@ function cardHtml(t, inThread) {
   const moves = later ? [] : s === "todo" ? [ST[1]] : s === "doing" && canDone() ? [ST[2]] : [];
   const canDel = s === "done" ? owner : perm("del") || (!t.msg && t.byUid === me.uid);
   const n = inThread ? 0 : msgs.filter(m => m.parent === keyOf(t) && !m.deleted).length, id = esc(t.id);
-  return `<div class="card p${t.prio} ${rv ? "rv" : ""}"><b>${rich(t.title)}</b><div class="meta">${later ? `<span>🗓 بتظهر ${esc(t.showAt)}</span>` : ""}<span>${esc(chName(t.dept))}</span>${REP[t.rep] ? `<span>🔁 ${REP[t.rep]}</span>` : ""}${t.who ? `<span>👤 ${esc(t.who)}</span>` : s !== "done" ? `<span>👤 بدون مسؤول</span>` : ""}<span>${PR[t.prio] || ""}</span>${t.due ? `<span class="${t.due < td && s !== "done" ? "late" : ""}">⏰ ${esc(t.due)}</span>` : ""}</div>
+  return `<div class="card p${+t.prio || 1} ${rv ? "rv" : ""}"><b>${rich(t.title)}</b><div class="meta">${later ? `<span>🗓 بتظهر ${esc(t.showAt)}</span>` : ""}<span>${esc(chName(t.dept))}</span>${REP[t.rep] ? `<span>🔁 ${REP[t.rep]}</span>` : ""}${t.who ? `<span>👤 ${esc(t.who)}</span>` : s !== "done" ? `<span>👤 بدون مسؤول</span>` : ""}<span>${PR[t.prio] || ""}</span>${t.due ? `<span class="${t.due < td && s !== "done" ? "late" : ""}">⏰ ${esc(t.due)}</span>` : ""}</div>
  <div class="meta">${t.by ? `<span>✍️ ${esc(t.by)}</span>` : ""}${t.startBy && s !== "todo" ? `<span>⏳ بلّش ${esc(t.startBy)} ${fmt(t.startAt)}</span>` : ""}${rv ? `<span class="rvt">✋ ${esc(t.reviewBy)} قال خلصت ${fmt(t.reviewAt)}، بانتظار التأكيد</span>` : ""}${t.doneBy && s === "done" ? `<span>✅ أنهاها ${esc(t.doneBy)} ${fmt(t.doneAt)}</span>` : ""}${t.editBy ? `<span>✏️ عدّلها ${esc(t.editBy)} ${fmt(t.editAt)}</span>` : ""}</div>
  <div class="acts">${moves.map(x => `<button class="go" data-id="${id}" data-s="${x[0]}">← ${esc(t.msg ? words(t.dept)[SI[x[0]]] : x[1])}</button>`).join("")}${s === "doing" && !canDone() && !rv ? `<button class="go" data-id="${id}" data-rev="1">✋ خلصت، تأكدوا</button>` : ""}${rv && canDone() ? `<button data-id="${id}" data-rev="0">↩️ لسا ما خلصت</button>` : ""}${inThread ? "" : `<button data-id="${id}" data-th="1">💬 ${n ? "الردود (" + n + ")" : "رد"}</button>`}${canEdit(t) ? `<button data-id="${id}" data-edit="1">✏️ تعديل</button>` : ""}${canDel && !inThread ? `<button data-id="${id}" data-del="1">حذف</button>` : ""}${s === "done" ? `<span class="lock">🔒 مقفولة</span>` : ""}</div></div>`;
 }
@@ -692,9 +825,10 @@ function nextDay(base, rep, rd) {
   return r;
 }
 async function delTask(id) {
-  const t = tasks.find(x => x.id === id) || {}, b = writeBatch(fs);
-  b.update(dc("tasks", id), { status: "deleted", prev: t.status || "todo", deletedBy: me.name, deletedUid: me.uid, deletedAt: Date.now() });
-  logOp(b, "del_task", { title: t.title || "", ch: t.dept || "", task: id, prev: t.status || "todo" });
+  const t = tasks.find(x => x.id === id) || {}, why = await askTxt("🗑 ليش عم تحذفها؟", t.title || "", { l: ["انعملت بالغلط", "مكررة", "ما عاد في لزوم"], ok: "احذف" }); if (why === null) return;
+  const b = writeBatch(fs), lg = uid();
+  b.update(dc("tasks", id), { lg, status: "deleted", prev: t.status || "todo", deletedBy: me.name, deletedUid: me.uid, deletedAt: Date.now() });
+  logOp(b, "del_task", { id: lg, why, title: t.title || "", ch: t.dept || "", task: id, prev: t.status || "todo" });
   await b.commit();
 }
 async function addTask(id, t, b0) {
@@ -714,14 +848,15 @@ const WD = ["الأحد", "الاثنين", "الثلاثاء", "الأربعا�
 const ATT = { p: ["✅", "حاضر"], l: ["⏰", "متأخر"], a: ["❌", "غايب"], v: ["🌴", "إجازة"] };
 // الغياب: a = لسا ما تحدد، u = غير مبرر، e = مبرر (وسببه بـ n). التلاتة غياب
 const ABS = { u: "غير مبرر", e: "مبرر" }, isAbs = k => k === "a" || k in ABS, WHY = ["مرض", "ظرف عائلي", "استأذن قبل", "مواصلات", "سبب تاني"];
+const attNm = q => !q ? "بدون تسجيل" : isAbs(q) ? "غايب" + (ABS[q] ? " " + ABS[q] : "") : ATT[q]?.[1] || "";
 const LV = { y: "سنوية", s: "مرضية", e: "طارئة", o: "غيرها" }, LVS = { new: "⏳ بانتظار الموافقة", ok: "✅ موافق عليها", no: "❌ مرفوضة", x: "ملغية" };
-const SHD = [{ id: "s1", name: "صباحي", from: "08:00", to: "16:00" }, { id: "s2", name: "مسائي", from: "16:00", to: "00:00" }, { id: "s3", name: "ليلي", from: "00:00", to: "08:00" }];
+const SHD = [{ id: "s1", name: "الوردية الأولى", from: "08:00", to: "16:00" }, { id: "s2", name: "الوردية التانية", from: "16:00", to: "00:00" }];
 let hrSeg = "", hrDay = "", attView = "day", tmId = "", pcErr = "", hrLeft = false, stId = "", mySt = null, mineAsked = false, lvPick = "";
 let staff = [], priv = {}, att = {}, lvNew = [], lvYear = [], lvMine = [], pins = {}, myP = [];
 const hrSubs = {}, hrOk = {};
 const hrCan = k => perm(k);
 const hrCfg = () => { const h = cfg.hr || {}; return { off: Array.isArray(h.off) ? h.off : [5], l1: h.l1 ?? 14, l2: h.l2 ?? 21, l3: h.l3 ?? 30, sh: h.sh?.length ? h.sh : SHD, gr: h.gr ?? 10, hol: h.hol || [], ph: h.ph !== false, da: h.da ?? 30, dt: h.dt?.length ? h.dt : DTY, gt: h.gt?.length ? h.gt : GTY, a1: h.a1 ?? 10, a2: h.a2 ?? 5, a3: h.a3 ?? 20, a4: h.a4 ?? 10 } };
-function hrOff() { Object.keys(hrSubs).forEach(k => { hrSubs[k].off(); delete hrSubs[k]; delete hrOk[k] }); staff = []; priv = {}; att = {}; lvNew = []; lvYear = []; lvMine = []; pins = {}; myP = []; mySt = null; mineAsked = false; hrSeg = hrDay = ""; attView = "day"; hrLeft = false; supBack = 0; supGrp = null; noteFor = ""; tatt = {}; todMore.clear(); prices = {}; bf = ""; bAll = false; bOpen.clear(); bLog.clear(); absC = null; absTry = hrPk = 0; stV = "names"; fSid = ""; pday = {}; pmon = {}; pDay = todV = attV = ""; pView = "day"; ["fldlg", "kdlg", "prdlg"].forEach(i => $(i).classList.remove("on")) }
+function hrOff() { Object.keys(hrSubs).forEach(k => { hrSubs[k].off(); delete hrSubs[k]; delete hrOk[k] }); staff = []; priv = {}; att = {}; lvNew = []; lvYear = []; lvMine = []; pins = {}; myP = []; mySt = null; mineAsked = false; hrSeg = hrDay = ""; attView = "day"; hrLeft = false; supBack = null; pWhy = null; supGrp = null; noteFor = ""; tatt = {}; todMore.clear(); prices = {}; bf = ""; bAll = false; bOpen.clear(); bLog.clear(); absC = null; absTry = hrPk = 0; stV = "names"; fSid = ""; pday = {}; pmon = {}; pDay = todV = attV = ""; pView = "day"; ["fldlg", "kdlg", "prdlg"].forEach(i => $(i).classList.remove("on")) }
 // شاشة الباب اختيارية: طالما ما في حساب إلها، ما منعرض أي شي بيخصها
 const gateOn = () => Object.values(users).some(u => u.active && u.role < 3 && u.perms?.gate === true);
 // اشتراك واحد لكل نوع. إذا تغيّر المفتاح (شهر أو سنة) منبدّله
@@ -737,6 +872,55 @@ const tel = s => digits(s).replace(/[^+0-9]/g, "");
 const isHol = day => hrCfg().hol.some(h => h.slice(0, 10) === day), isOff = day => hrCfg().off.includes(dOf(day).getDay()) || isHol(day);
 const hm = ms => { const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0") };
 const dur = ms => { const m = Math.max(0, Math.round(ms / 60000)), h = Math.floor(m / 60); return h ? `${h} س${m % 60 ? ` ${m % 60} د` : ""}` : `${m} د` };
+/* ---------- الورديات ---------- */
+// staff.sh = وردية الموظف هلأ. attend/{يوم}.s = ورديته بهداك اليوم: بتنكتب مع كل تسجيل، فالنقل من وردية لوردية ما بيغيّر نسب الأيام الماضية
+// attend/{يوم}.r = مين سجّل شو لكل موظف {موظف: {مين: الحالة}}: إذا جهازين سجّلوا شي مختلف بدون ما يشوفوا بعض، بيبين الاتنين
+const shs = () => hrCfg().sh, shGet = id => shs().find(s => s.id === id), shName = id => shGet(id)?.name || "بدون وردية";
+const dayDoc = day => att[day] || tatt[day], shOf = (x, day) => { const v = dayDoc(day)?.s?.[x.id] || x.sh; return shGet(v) ? v : "" };
+// الورديات بتشتغل أول ما ينحط أول موظف بوردية
+const shUse = () => shs().length > 1 && staff.some(x => x.on !== false && shGet(x.sh)), shMix = (l, day) => shUse() && new Set(l.map(x => shOf(x, day)).filter(Boolean)).size > 1;
+const mins = t => { const [h, m] = t.split(":").map(Number); return h * 60 + m }, nowM = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() };
+// وردية بلّشت مبارح ولسا ما خلصت (متل 20:00 لـ 08:00): تسجيلها على يوم مبارح
+const shNight = id => { const s = shGet(id); return !!s && mins(s.to) < mins(s.from) && nowM() < mins(s.to) };
+// الوردية اللي ماشية هلأ (أو بتبلّش خلال ساعة)
+const shNow = () => { const n = nowM(), l = shs(), inn = s => { const a = mins(s.from), z = mins(s.to), k = z > a ? z : z + 1440; return (n >= a && n < k) || n + 1440 < k }, soon = l.find(s => (mins(s.from) - n + 1440) % 1440 <= 60); return (soon || l.find(inn) || l[0]).id };
+const shBegun = (x, day) => { const s = shGet(shOf(x, day)); return !s || day < today() || Date.now() >= shSpan(s, day)[0] };
+// اختيار المشرف بيضل لحد ما تبلّش الوردية الجاي، وبعدها بيفتح لحاله عليها. "*" = الكل، "-" = بدون وردية
+// بيفتح على الوردية الماشية. إذا ما فيها حدا، أو أغلب الموظفين لسا بدون وردية، بيفتح على الكل
+const shDef = () => { const l = working(today()), n = shNow(); return l.some(x => shOf(x, today()) === n) && l.filter(x => shOf(x, today())).length * 2 >= l.length ? n : "*" };
+const shKey = w => `attsh_${w}_${FID}_${me.uid}`, shPick = w => { const o = ls.get(shKey(w), null); return o && o.d === today() && o.n === shNow() && (o.v === "*" || o.v === "-" || shGet(o.v)) ? o.v : w === "hr" ? "*" : shDef() }, shSet = (w, v) => ls.set(shKey(w), { d: today(), n: shNow(), v });
+const inSh = (x, day, v) => v === "*" || shOf(x, day) === (v === "-" ? "" : v);
+function shPills(l, day, v) {
+  const n = k => l.filter(x => inSh(x, day, k)).length, P = [...shs().map(s => [s.id, s.name, n(s.id)]), ...(n("-") ? [["-", "بدون وردية", n("-")]] : []), ["*", "الكل", l.length]];
+  return `<div class="gch shp" role="group" aria-label="الوردية">${P.map(([k, t, c]) => `<button type="button" data-shv="${esc(k)}" aria-pressed="${v === k}">${esc(t)} <small>${c}</small></button>`).join("")}</div>`;
+}
+const shBtn = (x, day) => shUse() ? `<button type="button" class="ntb" data-mv="${esc(x.id)}" aria-label="نقل ${esc(x.name)} لوردية تانية">🔄 ${esc(shName(shOf(x, day)))}</button>` : "";
+// اللي لسا ما إلهم وردية: بينحطوا كلهم مرة وحدة، وبعدها بينقل الاستثناءات
+const shNone = (l, day) => { const u = l.filter(x => !shOf(x, day)); return shs().length < 2 || !u.length ? "" : `<div class="shn"><p>${shUse() ? `${u.length === 1 ? "موظف واحد" : nPpl(u.length)} بدون وردية. حطهم بـ:` : "عندكم ورديتين؟ حط الموظفين الظاهرين هون بورديتهم، وبعدين انقل الباقي واحد واحد:"}</p><div class="qb">${shs().map(s => `<button type="button" class="ghost" data-mvall="${esc(s.id)}">${esc(s.name)}</button>`).join("")}</div></div>` };
+const nPpl = n => n === 1 ? "موظف واحد" : n === 2 ? "موظفين" : n <= 10 ? n + " موظفين" : n + " موظف";
+// نقل دائم: بيتغيّر ملفه من هلأ. نقل ليوم: بس بهاليوم، وبكرا بيرجع لورديته
+function shMove(l, sh, day, keep) {
+  const from = [...new Set(l.map(x => shName(shOf(x, day))))].join(" و"); for (let i = 0; i < l.length; i += 100) {
+    const p = l.slice(i, i + 100), w = writeBatch(fs), D = dayDoc(day), lg = logOp(w, "shift_move", { title: p.map(x => x.name).join("، "), to: `${from} صار ${shName(sh)}، ${keep ? "من هلأ ورايح" : "يوم " + day + " بس"}` });
+    if (keep) p.forEach(x => w.update(dc("staff", x.id), { sh, shBy: me.name, shAt: Date.now(), lg }));
+    // اللي نقله الدائم وهو مسجّل اليوم: يوم التسجيل كمان بيمشي على الوردية الجديدة
+    const s = Object.fromEntries((keep ? p.filter(x => D?.s?.[x.id]) : p).map(x => [x.id, sh])); if (Object.keys(s).length) w.set(dc("attend", day), { day, mo: day.slice(0, 7), s, by: me.name, uid: me.uid, at: Date.now() }, { merge: true });
+    w.commit().catch(e => fail("ما انحفظ النقل", e));
+  }
+  toast(`🔄 ${l.length === 1 ? l[0].name : nPpl(l.length)}: ${shName(sh)}`, keep ? "من هلأ ورايح" : "بهاليوم بس، وبعدها بيرجع لورديته");
+}
+function shDlg(x, day) {
+  const cur = shOf(x, day), o = shs().filter(s => s.id !== cur), dl = day === today() ? "اليوم بس" : `يوم ${+day.slice(8)}/${+day.slice(5, 7)} بس`; $("mvh").textContent = "🔄 " + x.name; $("mvt").textContent = `هلأ: ${shName(cur)}`;
+  $("mvl").innerHTML = o.map(s => `<b>${esc(s.name)} <small><bdi>${esc(s.from)}</bdi> لـ <bdi>${esc(s.to)}</bdi></small></b><div class="qb"><button type="button" class="ghost" data-s="${esc(s.id)}" data-k="0">${dl}</button><button type="button" class="btn" data-s="${esc(s.id)}" data-k="1">من هلأ ورايح</button></div>`).join("");
+  $("mvl").onclick = e => { const b = e.target.closest("[data-s]"); if (!b) return; $("mvdlg").classList.remove("on"); shMove([x], b.dataset.s, day, b.dataset.k === "1") }; $("mvdlg").classList.add("on");
+}
+$("mvno").onclick = () => $("mvdlg").classList.remove("on");
+// كبسات الورديات، نفسها بتاب المشرف وبالموارد
+function shTap(d, day, w, l, draw) {
+  if ("shv" in d) { shSet(w, d.shv); /* اليوم اللي اختاره بيضل، إلا وردية ليل شغّالة من مبارح */ if (shNight(d.shv)) supBack = null; draw(); return true }
+  if (d.mv) { const x = staff.find(s => s.id === d.mv); if (x) shDlg(x, day); return true }
+  if (d.mvall) { shMove(l.filter(x => !shOf(x, day)), d.mvall, day, true); shSet(w, d.mvall); draw(); return true } return false;
+}
 /* ---------- حساب الوقت ---------- */
 const shSpan = (s, day) => { const p = t => { const [h, m] = t.split(":").map(Number); return h * 60 + m }, d = dOf(day), at = (n, t) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 0, t).getTime(); return [at(0, p(s.from)), at(p(s.to) <= p(s.from) ? 1 : 0, p(s.to))] };
 // دوام الموظف الأقرب لوقت الدخول. إذا دوامه متغيّر منختار أقرب بداية من كل الأوقات، فتبديل الورديات ما بدو إعداد
@@ -805,7 +989,7 @@ const kpi = l => `<div class="kp k${l.length}">${l.map(([n, t, c]) => `<div clas
 const moBar = () => { const [y, m] = hrDay.split("-"); return `<div class="pbar"><button type="button" class="small" data-mo="-1" aria-label="الشهر اللي قبله">▶</button><b>${MON[m - 1]} ${y}</b><button type="button" class="small" data-mo="1" ${hrDay.slice(0, 7) === today().slice(0, 7) ? "disabled" : ""} aria-label="الشهر اللي بعده">◀</button></div>` };
 /* ---------- الرئيسية ---------- */
 function hrMain() {
-  const td = today(), l = working(td), m = att[td]?.m || {}, n = k => l.filter(x => m[x.id] === k).length, un = l.filter(x => !m[x.id]).length, ab = l.filter(x => isAbs(m[x.id])).length, off = isOff(td), al = [];
+  const td = today(), l = working(td), m = att[td]?.m || {}, n = k => l.filter(x => m[x.id] === k).length, un = l.filter(x => !m[x.id]).length, unL = l.filter(x => !m[x.id] && shBegun(x, td)), ab = l.filter(x => isAbs(m[x.id])).length, off = isOff(td), al = [];
   const days = pastDays(), abs = l.map(x => [x, hrSum(days, x.id)]).filter(x => x[1].a >= 3).sort((a, b) => b[1].a - a[1].a), und = undec(days);
   const free = activeUsers().filter(u => !staff.some(x => x.uid === u.id)).length, gone = lvl() >= 3 ? staff.filter(x => x.on === false && x.uid && users[x.uid]?.active) : [];
   if (lvNew.length) al.push(["leave", "🌴", `${lvNew.length === 1 ? "طلب إجازة" : lvNew.length + " طلبات إجازة"} بانتظار الموافقة`, lvNew.map(v => v.name).join("، ")]); al.push(...fileAl());
@@ -817,7 +1001,8 @@ function hrMain() {
   if (und.length) al.push(["hole:" + und[0][1], "❓", "غياب لسا ما تحدد مبرر أو لا", und.slice(0, 8).map(([n, d]) => `${n} (${+d.slice(8)}/${+d.slice(5, 7)})`).join("، ")]);
   if (forgot.length) al.push(["hole:" + forgot[0][1], "🚪", "نسيوا يسجّلوا خروج", forgot.map(([id, d]) => `${stName(id)} (${+d.slice(8)}/${+d.slice(5, 7)})`).join("، ")]);
   if (lateNow.length) al.push(["att", "⏰", "تأخروا اليوم", lateNow.map(x => `${x.name} (${dur(lateOf(att[td].t[x.id], c.gr))})`).join("، ")]);
-  if (un && !off) al.push(["att", "🗓", `ما انسجّل دوام ${un === l.length ? "اليوم لسا" : un + " من الموظفين اليوم"}`, un === l.length ? "" : l.filter(x => !m[x.id]).map(x => x.name).join("، ")]);
+  if (unL.length && !off) al.push(["att", "🗓", `ما انسجّل دوام ${un === l.length ? "اليوم لسا" : unL.length + " من الموظفين اليوم"}`, un === l.length ? "" : unL.map(x => x.name).join("، ")]);
+  Object.values(days).forEach(D => working(D.day).forEach(x => { const c = clash(D, x.id); if (c) al.push(["hole:" + D.day, "⚠️", `${x.name}: تسجيلين مختلفين يوم ${+D.day.slice(8)}/${+D.day.slice(5, 7)}`, c]) }));
   if (abs.length) al.push(["mon", "❌", "غياب 3 أيام أو أكثر هالشهر", abs.map(([x, c]) => `${x.name} (${c.a}${c.u ? `، منها ${c.u} غير مبرر` : ""})`).join("، ")]);
   if (gone.length) al.push(["adm", "🔒", "تركوا العمل وحسابهم لسا شغّال", gone.map(x => x.name).join("، ") + ". وقّف الحساب من الإدارة"]);
   if (free) al.push(["staff", "👤", `${free === 1 ? "حساب واحد بالتطبيق مش مربوط" : free + " حسابات بالتطبيق مش مربوطين"} بملف موظف`, ""]);
@@ -832,6 +1017,12 @@ function hrMain() {
 }
 /* ---------- الدوام ---------- */
 const attTog = () => `<div class="sg2" role="group" aria-label="يوم أو شهر"><button type="button" data-av="day" aria-pressed="${attView === "day"}">باليوم</button><button type="button" data-av="month" aria-pressed="${attView === "month"}">ملخص الشهر</button></div>`;
+// جهازين سجّلوا شي مختلف لنفس الموظف: مين سجّل شو. فاضي = ما في خلاف ("غايب" و"غايب غير مبرر" مش خلاف)
+function clash(D, id) {
+  const v = Object.entries(mapOf(D?.r?.[id])).filter(([, k]) => typeof k === "string"), k = new Set(v.map(x => x[1])); if (k.has("e") || k.has("u")) k.delete("a");
+  return k.size < 2 ? "" : v.map(([u, q]) => `${nameOf(u) || "حدا"} سجّله ${attNm(q)}`).join("، و");
+}
+const clashHtml = (x, D) => { const c = clash(D, x.id); return c ? `<small class="bad">⚠️ ${esc(c)}. اكبس الصح.</small>` : "" };
 // كبسات الحضور. إذا غايب بيطلع تحتها: مبرر أو غير مبرر، وسبب المبرر
 function attBtns(x, D, ks) {
   const k = D?.m?.[x.id], ab = isAbs(k), w = D?.n?.[x.id], id = esc(x.id);
@@ -845,15 +1036,16 @@ const noteTxt = n => n.x || "🎤 ملاحظة صوتية";
 const notesHtml = (l, ro) => l.length ? `<div class="nts">${l.map(n => `<div class="nt"><div>${n.x ? `<p>${esc(n.x)}</p>` : ""}${n.f ? fileHtml({ fileId: n.f, vs: n.v || 1 }) : ""}<small>📝 ${esc(n.by)} ${hm(n.at)}</small></div>${!ro && (n.uid === me.uid || perm("hr")) ? `<button type="button" data-nx="${esc(n.id)}" aria-label="حذف الملاحظة">🗑</button>` : ""}</div>`).join("")}</div>` : "";
 // الملاحظات العامة، ومعها ملاحظات أي موظف مش ظاهر بالقائمة
 const dayNotes = (D, l) => { const n = notesOf(D).filter(x => !x.s || !l.some(e => e.id === x.s)).map(x => x.s ? { ...x, x: `${stName(x.s) || "موظف"}: ${x.x || ""}` } : x); return n.length ? `<h3 class="ph">📝 ملاحظات اليوم</h3>${notesHtml(n)}` : "" };
-function noteDel(b, day) { const n = notesOf(att[day]).find(x => x.id === b.dataset.nx); if (n && twoTap(b, "حذف؟")) saveAtt(day, { nt: { [n.id]: deleteField() } }, { title: `${n.s ? stName(n.s) + " " : ""}${day}`, to: `حذف ملاحظة ${n.by}: ${noteTxt(n)}`.slice(0, 300) }) }
+function noteDel(b, day) { const n = notesOf(att[day]).find(x => x.id === b.dataset.nx); if (n && twoTap(b, "حذف؟")) saveAtt(day, { nt: { [n.id]: deleteField() } }, { title: `${n.s ? stName(n.s) + " " : ""}${day}`, to: `حذف ملاحظة ${n.by}: ${noteTxt(n)}` }) }
 // غيابات لسا ما تحدد إذا مبررة: [الاسم، اليوم]
 const undec = days => Object.values(days).flatMap(D => Object.entries(D.m || {}).filter(([id, k]) => k === "a" && stName(id)).map(([id]) => [stName(id), D.day])).sort((a, b) => a[1].localeCompare(b[1]));
 function hrDayHtml() {
-  const l = working(hrDay), m = att[hrDay]?.m || {}, n = k => l.filter(x => m[x.id] === k).length, ab = l.filter(x => isAbs(m[x.id])).length, un = l.filter(x => !m[x.id]).length, d = dOf(hrDay), last = hrDay >= today(), g = hrCfg().gr;
+  const all = working(hrDay), v = shUse() ? shPick("hr") : "*", l = all.filter(x => inSh(x, hrDay, v)), mix = shMix(l, hrDay), m = att[hrDay]?.m || {}, n = k => l.filter(x => m[x.id] === k).length, ab = l.filter(x => isAbs(m[x.id])).length, un = l.filter(x => !m[x.id]).length, d = dOf(hrDay), last = hrDay >= today(), g = hrCfg().gr;
   return attTog() + `<div class="pbar"><button type="button" class="small" data-day="-1" aria-label="اليوم اللي قبله">▶</button><b>${last ? "اليوم، " : ""}${WD[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}${isOff(hrDay) ? " (عطلة)" : ""}</b><button type="button" class="small" data-day="1" ${last ? "disabled" : ""} aria-label="اليوم اللي بعده">◀</button></div>
+  ${shUse() ? shPills(all, hrDay, v) : ""}
   ${kpi([[l.length, "موظف"], [n("p") + n("l"), "حاضر"], [ab, "غايب", ab ? "bad" : ""], [n("v"), "إجازة"]])}
-  ${un ? `<div class="qb"><button type="button" class="btn" data-all="p">✅ ${un === l.length ? "الكل حاضر" : `الباقي حاضرين (${un})`}</button>${un < l.length ? `<button type="button" class="ghost" data-all="a">❌ الباقي غايبين (${un})</button>` : ""}</div>` : l.length ? `<p class="okl">✓ انسجّل دوام الكل${att[hrDay]?.by ? ` · آخر تعديل ${esc(att[hrDay].by)}` : ""}</p>` : ""}${dayNotes(att[hrDay], l)}` +
-    byGrp(l, x => { const t = att[hrDay]?.t?.[x.id], L = lateOf(t, g), E = earlyOf(t, g); return `<div class="hrow"><div class="hn"><b>${esc(x.name)}</b>${x.job ? `<small>${esc(x.job)}</small>` : ""}${L || E ? `<small class="bad">${[L && "تأخر " + dur(L), E && "طلع بكير " + dur(E)].filter(Boolean).join(" · ")}</small>` : ""}</div><button type="button" class="tmb" data-tm="${esc(x.id)}" aria-label="وقت دخول وخروج ${esc(x.name)}">${t?.i ? `🕗 <bdi>${hm(t.i)}</bdi> لـ <bdi>${t.o ? hm(t.o) : "…"}</bdi>${t.o ? ` (${dur(workOf(t))})` : ""}` : "+ وقت"}</button>${attBtns(x, att[hrDay], ["p", "l", "a", "v"])}${notesHtml(notesOf(att[hrDay], x.id))}</div>` });
+  ${un && mix ? `<p class="okl">باقي ${un}. اختار الوردية من فوق حتى تسجّلهم مرة وحدة.</p>` : un ? `<div class="qb"><button type="button" class="btn" data-all="p">✅ ${un === l.length ? "الكل حاضر" : `الباقي حاضرين (${un})`}</button>${un < l.length ? `<button type="button" class="ghost" data-all="a">❌ الباقي غايبين (${un})</button>` : ""}</div>` : l.length ? `<p class="okl">✓ انسجّل دوام الكل${att[hrDay]?.by ? ` · آخر تعديل ${esc(att[hrDay].by)}` : ""}</p>` : ""}${v === "-" || (shs().length > 1 && !shUse()) ? shNone(l, hrDay) : ""}${dayNotes(att[hrDay], all)}` +
+    byGrp(l, x => { const t = att[hrDay]?.t?.[x.id], L = lateOf(t, g), E = earlyOf(t, g); return `<div class="hrow"><div class="hn"><b>${esc(x.name)}</b>${x.job ? `<small>${esc(x.job)}</small>` : ""}${L || E ? `<small class="bad">${[L && "تأخر " + dur(L), E && "طلع بكير " + dur(E)].filter(Boolean).join(" · ")}</small>` : ""}${clashHtml(x, att[hrDay])}${shBtn(x, hrDay)}</div><button type="button" class="tmb" data-tm="${esc(x.id)}" aria-label="وقت دخول وخروج ${esc(x.name)}">${t?.i ? `🕗 <bdi>${hm(t.i)}</bdi> لـ <bdi>${t.o ? hm(t.o) : "…"}</bdi>${t.o ? ` (${dur(workOf(t))})` : ""}` : "+ وقت"}</button>${attBtns(x, att[hrDay], ["p", "l", "a", "v"])}${notesHtml(notesOf(att[hrDay], x.id))}</div>` });
 }
 // ملخص الشهر لموظف. النسب من أيام الشغل بس: أيام العطلة والأيام اللي ما انسجّلت ما بتدخل بالحساب
 // الحرف الصغير = أيام، والكبير = أيام الشغل بس (للنسب)
@@ -870,9 +1062,14 @@ const pastDays = () => Object.fromEntries(Object.entries(att).filter(([d]) => d 
 const monRows = () => { const days = pastDays(); return [sortSt(staff.map(x => ({ ...x, c: hrSum(days, x.id) })).filter(x => x.on !== false || x.c.p + x.c.l + x.c.a + x.c.v)), Object.values(days).filter(d => Object.keys(d.m || {}).length).length] };
 const grpRows = l => { const g = {}; l.forEach(x => (g[x.grp || "بدون قسم"] ||= []).push(x.c)); return Object.entries(g).map(([k, c]) => [k, c.length, addC(c)]) };
 const grpTable = l => { const g = grpRows(l); return g.length > 1 ? `<h3 class="ph">نسب الأقسام</h3><div class="tw"><table class="hrt"><thead><tr><th>القسم</th><th>موظفين</th><th>الدوام</th><th>غياب مبرر</th><th>غير مبرر</th><th>الإجازة</th></tr></thead><tbody>${g.map(([k, n, c]) => `<tr><td>${esc(k)}</td><td>${n}</td><td><b>${pct(c.P, expc(c))}</b></td><td>${pct(c.E, expc(c))}</td><td class="${c.U ? "bad" : ""}">${pct(c.U, expc(c))}</td><td>${pct(c.V, expc(c))}</td></tr>`).join("")}</tbody></table></div>` : "" };
+// نسب كل وردية: كل يوم بينحسب على الوردية اللي كان فيها الموظف وقتها
+function shTable() {
+  if (!shUse()) return ""; const days = pastDays(), R = shs().map(s => { const D = {}; Object.values(days).forEach(d => Object.entries(d.m || {}).forEach(([id, k]) => { const x = staff.find(z => z.id === id); if (x && shOf(x, d.day) === s.id) ((D[id] ||= {})[d.day] = { ...d, m: { [id]: k } }) })); return [s.name, Object.keys(D).length, addC(Object.entries(D).map(([id, dd]) => hrSum(dd, id)))] }).filter(r => r[1]);
+  return R.length ? `<h3 class="ph">نسب الورديات</h3><div class="tw"><table class="hrt"><thead><tr><th>الوردية</th><th>موظفين</th><th>الدوام</th><th>غياب مبرر</th><th>غير مبرر</th><th>الإجازة</th></tr></thead><tbody>${R.map(([k, n, c]) => `<tr><td>${esc(k)}</td><td>${n}</td><td><b>${pct(c.P, expc(c))}</b></td><td>${pct(c.E, expc(c))}</td><td class="${c.U ? "bad" : ""}">${pct(c.U, expc(c))}</td><td>${pct(c.V, expc(c))}</td></tr>`).join("")}</tbody></table></div>` : "";
+}
 function hrMonthHtml() {
   const [l, nd] = monRows(), T = addC(l.map(x => x.c)), q = T.a - T.e - T.u;
-  return attTog() + moBar() + kpi([[pct(T.P, expc(T)), "نسبة الدوام"], [pct(T.A, expc(T)), "نسبة الغياب", T.A ? "bad" : ""], [pct(T.E, expc(T)), "غياب مبرر"], [pct(T.U, expc(T)), "غير مبرر", T.U ? "bad" : ""]]) + kpi([[pct(T.V, expc(T)), "نسبة الإجازات"], [pct(T.P - T.L, T.P), "حضروا عالوقت"]]) + grpTable(l) + `
+  return attTog() + moBar() + kpi([[pct(T.P, expc(T)), "نسبة الدوام"], [pct(T.A, expc(T)), "نسبة الغياب", T.A ? "bad" : ""], [pct(T.E, expc(T)), "غياب مبرر"], [pct(T.U, expc(T)), "غير مبرر", T.U ? "bad" : ""]]) + kpi([[pct(T.V, expc(T)), "نسبة الإجازات"], [pct(T.P - T.L, T.P), "حضروا عالوقت"]]) + shTable() + grpTable(l) + `
   <h3 class="ph">نسبة كل موظف</h3><div class="tw"><table class="hrt"><thead><tr><th>الموظف</th><th>الدوام</th><th>الغياب</th><th>مبرر</th><th>غير مبرر</th><th>إجازة</th><th>تأخر</th></tr></thead><tbody>${l.map(x => `<tr><td>${esc(x.name)}${x.on === false ? " (ترك)" : ""}</td><td><b>${pct(x.c.P, expc(x.c))}</b></td><td class="${x.c.A ? "bad" : ""}">${pct(x.c.A, expc(x.c))}</td><td>${x.c.e || "·"}</td><td class="${x.c.u ? "bad" : ""}">${x.c.u || "·"}</td><td>${x.c.v || "·"}</td><td>${x.c.l || "·"}</td></tr>`).join("")}</tbody></table></div>
   <button type="button" class="ghost" data-xl="1">⬇️ ملف إكسل</button>
   <p class="okl">${nd} يوم مسجّل. النسبة من أيام الشغل بس، والأيام اللي ما انسجّل فيها دوام ما بتنحسب. المتأخر بينحسب حاضر، والغياب المبرر بينحسب غياب بس إله نسبته لحاله.${q ? ` في ${q} غياب لسا ما تحدد إذا مبرر.` : ""}</p>`;
@@ -888,7 +1085,7 @@ function hrStaffHtml() {
   const door = gateOn(), noPin = door ? on.filter(x => !pins[x.id]).length : 0;
   return `${staff.length ? stTog() : ""}<button type="button" class="btn wide" data-add="1">+ موظف جديد</button>
   ${free.length ? `<button type="button" class="ghost" data-imp="1">👤 ضيف اللي عندهم حساب بالتطبيق (${free.length})</button>` : ""}
-  <details id="stpaste" ${on.length ? "" : "open"}><summary>📋 إضافة كتير موظفين مرة وحدة</summary><p>كل موظف بسطر: الاسم، الوظيفة، القسم، الموبايل، تاريخ البدء. فيك تنسخهم من إكسل وتلصقهم هون.</p><textarea id="stlist" rows="5" aria-label="قائمة الموظفين" placeholder="أحمد، عامل قص، القص، 0999000000، 2024-03-01"></textarea><button type="button" class="ghost" data-paste="1">أضف القائمة</button></details>
+  <details id="stpaste" ${on.length ? "" : "open"}><summary>📋 إضافة كتير موظفين مرة وحدة</summary><p>كل موظف بسطر: الاسم، الوظيفة، القسم، الموبايل، تاريخ البدء، الوردية (1 أو 2). فيك تنسخهم من إكسل وتلصقهم هون.</p><textarea id="stlist" rows="5" aria-label="قائمة الموظفين" placeholder="أحمد، عامل قص، القص، 0999000000، 2024-03-01"></textarea><button type="button" class="ghost" data-paste="1">أضف القائمة</button></details>
   ${on.length && door ? `<button type="button" class="ghost" data-pins="1">🔢 ملف الأرقام السرية (إكسل)</button>` : ""}${noPin ? `<button type="button" class="ghost" data-mkpin="1">🔢 اعمل رقم سري لـ ${noPin} ما عندهم</button>` : ""}
   ${byGrp(on, card) || `<div class="empty">ما في موظفين لسا.</div>`}
   ${off.length ? `<button type="button" class="ghost" data-left="1">${hrLeft ? "إخفاء" : "عرض"} اللي تركوا العمل (${off.length})</button>${hrLeft ? off.map(card).join("") : ""}` : ""}`;
@@ -928,20 +1125,20 @@ $("lvform").onsubmit = e => {
   if ((my ? lvMine : [...lvYear, ...lvNew]).some(v => v.sid === x.id && (v.status === "ok" || v.status === "new") && v.from <= to && v.to >= from)) return err("في إجازة تانية بنفس الأيام.");
   // الموارد بتسجّل الإجازة مباشرة. العامل، أو مسؤول الموارد لنفسه، بدو موافقة
   const direct = !my && lvMay({ uid: x.uid || "" }), id = uid(), w = writeBatch(fs), v = { sid: x.id, name: x.name, uid: x.uid || "", type: $("lvt").value, from, to, days: days.length, yr: from.slice(0, 4), note: $("lvn").value.trim(), status: direct ? "ok" : "new", by: me.name, byUid: me.uid, at: Date.now(), ...(direct ? { decBy: me.name, decUid: me.uid, decAt: Date.now(), decNote: "" } : {}) };
-  w.set(dc("leaves", id), v); logOp(w, direct ? "leave_ok" : "leave_new", { title: x.name, to: `${LV[v.type]}، ${days.length} يوم، ${lvSpan(v)}` });
-  $("lvdlg").classList.remove("on"); lvCommit(w, direct ? days : [], x.id, "v"); if (!direct) toast("🌴 انبعت الطلب", "الجواب بيطلع هون لما يردوا عليه");
+  w.set(dc("leaves", id), v); const lg = logOp(w, direct ? "leave_ok" : "leave_new", { title: x.name, to: `${LV[v.type]}، ${days.length} يوم، ${lvSpan(v)}` });
+  $("lvdlg").classList.remove("on"); lvCommit(w, direct ? days : [], x.id, "v", lg); if (!direct) toast("🌴 انبعت الطلب", "الجواب بيطلع هون لما يردوا عليه");
 };
 // الإجازة الموافق عليها بتنكتب لحالها بالدوام
-function lvCommit(w, days, sid, val) {
+function lvCommit(w, days, sid, val, lg) {
   let n = 0; const run = b => b.commit().catch(er => fail("ما انحفظت الإجازة", er));
-  days.forEach(d => { if (n === 40) { run(w); w = writeBatch(fs); n = 0 } n++; w.set(dc("attend", d), { day: d, mo: d.slice(0, 7), m: { [sid]: val }, by: me.name, uid: me.uid, at: Date.now() }, { merge: true }); absPatch(d, { [sid]: val }) }); run(w);
+  days.forEach(d => { if (n === 40) { run(w); w = writeBatch(fs); n = 0 } n++; w.set(dc("attend", d), { day: d, mo: d.slice(0, 7), m: { [sid]: val }, by: me.name, uid: me.uid, at: Date.now(), lg }, { merge: true }); absPatch(d, { [sid]: val }) }); run(w);
 }
 function lvDecide(v, st, note) {
   const w = writeBatch(fs); w.update(dc("leaves", v.id), { status: st, decBy: me.name, decUid: me.uid, decAt: Date.now(), decNote: note || "" });
-  logOp(w, st === "ok" ? "leave_ok" : st === "no" ? "leave_no" : "leave_x", { title: v.name, to: `${LV[v.type]}، ${v.days} يوم، ${lvSpan(v)}` });
-  if (st === "ok") return lvCommit(w, lvDays(v.from, v.to), v.sid, "v");
+  const lg = logOp(w, st === "ok" ? "leave_ok" : st === "no" ? "leave_no" : "leave_x", { title: v.name, to: `${LV[v.type]}، ${v.days} يوم، ${lvSpan(v)}. كانت ${(LVS[v.status] || "").replace(/^\S+ /, "")}` });
+  if (st === "ok") return lvCommit(w, lvDays(v.from, v.to), v.sid, "v", lg);
   // إلغاء إجازة: منشيلها من الأيام الجاية بس، واللي مضى بيضل متل ما انسجّل
-  lvCommit(w, v.status === "ok" ? lvDays(v.from, v.to).filter(d => d > today()) : [], v.sid, deleteField());
+  lvCommit(w, v.status === "ok" ? lvDays(v.from, v.to).filter(d => d > today()) : [], v.sid, deleteField(), lg);
 }
 /* ---------- وقت الدخول والخروج باليد ---------- */
 function tmDlg(id) { const x = staff.find(s => s.id === id), t = att[hrDay]?.t?.[id]; if (!x) return; tmId = id; $("tmform").reset(); $("tmerr").textContent = ""; $("tmh").textContent = "🕗 " + x.name; $("tmd").textContent = `${WD[dOf(hrDay).getDay()]} ${hrDay}`; $("tmi").value = t?.i ? hm(t.i) : ""; $("tmo").value = t?.o ? hm(t.o) : ""; $("tmdlg").classList.add("on") }
@@ -957,24 +1154,32 @@ $("tmform").onsubmit = e => {
     if (O - I > 648e5) return $("tmerr").textContent = "الدوام طلع أطول من 18 ساعة. تأكد من الوقت."; const late = I - a > c.gr * 6e4;
     v = { t: { [x.id]: { i: I, a, z, ...(O ? { o: O } : { o: deleteField() }), b: old?.b || 0 } }, m: { [x.id]: late ? "l" : "p" } };
   }
-  w.set(dc("attend", hrDay), { day: hrDay, mo: hrDay.slice(0, 7), ...v, by: me.name, uid: me.uid, at: Date.now() }, { merge: true });
-  logOp(w, "staff_time", { title: `${x.name} ${hrDay}`, to: `${old?.i ? hm(old.i) + "-" + (old.o ? hm(old.o) : "…") + " صار " : ""}${i ? i + "-" + (o || "…") : "بدون وقت"}` }); $("tmdlg").classList.remove("on"); w.commit().catch(er => fail("ما انحفظ الوقت", er)); if (v.m) absPatch(hrDay, v.m);
+  const lg = uid(), so = shOf(x, hrDay); if (v.m) { v.r = { [x.id]: rMe(hrDay, x.id, v.m[x.id]) }; if (so) v.s = { [x.id]: so } }
+  w.set(dc("attend", hrDay), { day: hrDay, mo: hrDay.slice(0, 7), ...v, by: me.name, uid: me.uid, at: Date.now(), lg }, { merge: true });
+  logOp(w, "staff_time", { id: lg, title: `${x.name} ${hrDay}`, to: `${old?.i ? hm(old.i) + "-" + (old.o ? hm(old.o) : "…") + " صار " : ""}${i ? i + "-" + (o || "…") : "بدون وقت"}` }); $("tmdlg").classList.remove("on"); w.commit().catch(er => fail("ما انحفظ الوقت", er)); if (v.m) absPatch(hrDay, v.m);
 };
 /* ---------- الكبسات ---------- */
 // كل كبسة دوام بتنحفظ لحالها، وبتشتغل بدون نت
-function saveAtt(day, v, log) { const w = writeBatch(fs); w.set(dc("attend", day), { day, mo: day.slice(0, 7), ...v, by: me.name, uid: me.uid, at: Date.now() }, { merge: true }); if (log) logOp(w, "att_edit", log); w.commit().catch(e => fail("ما انحفظ الدوام", e)); if (v.m) absPatch(day, v.m) }
-// كبسة على موظف واحد. تعديل يوم مضى بينكتب بالسجل
-function attTap(d, day) {
+// وكل كبسة بتنكتب بالسجل: مين، وشو كان قبل، وشو صار
+function saveAtt(day, v, log) { const w = writeBatch(fs), lg = log ? logOp(w, log.why || !v.m ? "att_edit" : "att", log) : ""; w.set(dc("attend", day), { day, mo: day.slice(0, 7), ...v, by: me.name, uid: me.uid, at: Date.now(), ...(lg ? { lg } : {}) }, { merge: true }); w.commit().catch(e => fail("ما انحفظ الدوام", e)); if (v.m) absPatch(day, v.m) }
+// رأيي أنا بحالة الموظف، بدل كل اللي كنت شايفه وقت الكبسة. إذا في تسجيل ما وصلني لسا، بيضل حد تسجيلي وبيبين الخلاف
+const rMe = (day, id, k) => ({ ...Object.fromEntries(Object.keys(mapOf(dayDoc(day)?.r?.[id])).filter(u => u !== me.uid).map(u => [u, deleteField()])), [me.uid]: k });
+// تعديل تسجيل يوم مضى بدو سبب. السبب بينحفظ ربع ساعة لنفس اليوم، حتى ما ينسأل مع كل موظف
+const isPast = (day, sh) => day < today() && !(day === addDays(today(), -1) && shNight(sh)); let pWhy = null;
+async function askPast(day) { if (pWhy?.d === day && Date.now() - pWhy.t < 9e5) return pWhy.w; const w = await askTxt("✏️ ليش عم تعدّل يوم مضى؟", `${WD[dOf(day).getDay()]} ${+day.slice(8)}/${+day.slice(5, 7)}. السبب بينكتب بالسجل.`, { l: ["انسجّل غلط", "وصلني خبر متأخر", "جاب عذر"], ok: "عدّل" }); if (w) pWhy = { d: day, t: Date.now(), w }; return w }
+// كبسة على موظف واحد
+async function attTap(d, day) {
   const id = d.st || d.ab || d.why, D = att[day], k = D?.m?.[id], w = D?.n?.[id]; if (d.why) return saveAtt(day, { n: { [id]: w === d.w ? deleteField() : d.w } });
-  const nk = d.st && (d.k === "a" ? isAbs(k) : k === d.k) ? "" : d.k, nm = q => !q ? "بدون تسجيل" : isAbs(q) ? "غايب " + (ABS[q] || "") : ATT[q][1]; if (nk === k) return;
-  saveAtt(day, { m: { [id]: nk || deleteField() }, ...(w && nk !== "e" ? { n: { [id]: deleteField() } } : {}) }, k && day < today() ? { title: `${stName(id)} ${day}`, to: `${nm(k)} صار ${nm(nk)}`.trim() } : null);
+  const cf = clash(D, id), nk = !cf && d.st && (d.k === "a" ? isAbs(k) : k === d.k) ? "" : d.k, x = staff.find(z => z.id === id); if (!x || (nk === k && !cf)) return;
+  const sh = shOf(x, day), why = k && isPast(day, sh) ? await askPast(day) : ""; if (why === null) return;
+  saveAtt(day, { m: { [id]: nk || deleteField() }, r: { [id]: nk ? rMe(day, id, nk) : deleteField() }, ...(nk && sh ? { s: { [id]: sh } } : {}), ...(w && nk !== "e" ? { n: { [id]: deleteField() } } : {}) }, { title: `${x.name} ${day}`, to: `${attNm(k)} صار ${attNm(nk)}${cf ? `. كان في خلاف: ${cf}` : ""}`, ...(why ? { why } : {}) });
 }
 // الكل دفعة وحدة، بدون ما نغيّر اللي انسجّل
-const attAll = (l, day, k) => { const m = att[day]?.m || {}; saveAtt(day, { m: Object.fromEntries(l.filter(x => !m[x.id]).map(x => [x.id, k])) }) };
+const attAll = (l0, day, k) => { const m = att[day]?.m || {}, l = l0.filter(x => !m[x.id]), O = f => Object.fromEntries(l.map(f).filter(Boolean)); if (l.length) saveAtt(day, { m: O(x => [x.id, k]), r: O(x => [x.id, rMe(day, x.id, k)]), s: O(x => { const s = shOf(x, day); return s && [x.id, s] }) }, { title: day, to: `${attNm(k)} مرة وحدة (${l.length}${shUse() ? "، " + [...new Set(l.map(x => shName(shOf(x, day))))].join(" و") : ""}): ${l.map(x => x.name).join("، ")}` }) };
 /* ---------- تاب الحضور ---------- */
 // للمشرف اللي عنده "يسجّل الحضور" بس: قائمة أسماء، اليوم ومبارح. ما بيشوف الموارد البشرية، وما بيوصله منها غير الاسم والوظيفة والقسم
 const isSup = () => perm("att") && !perm("hr") && !isGate();
-let supBack = 0, supGrp = null, noteFor = "", dayNow = today();
+let supBack = null, supGrp = null, noteFor = "", dayNow = today();
 function drawAtt() {
   const s = isSup(), pr = canProd() && lvl() < 3, on = $("att").classList.contains("on"), box = $("attbody"), dot = `<span class="dot">!</span>`; $("atttab").hidden = !s && !pr; $("attlb").textContent = s ? "الحضور" : "الإنتاج"; $("attic").textContent = s ? "🗓" : "⚖️";
   if (!s && !perm("hr")) ["staff", "att"].forEach(k => { hrSubs[k]?.off(); delete hrSubs[k]; delete hrOk[k] }); if (!s && !pr) { $("attn").innerHTML = ""; if (on) show("chats"); return }
@@ -984,24 +1189,32 @@ function drawAtt() {
   if (!s) { $("attn").innerHTML = pm ? dot : ""; if (on) paper(); return }
   const td = today(), y = addDays(td, -1), gk = "attg_" + FID + "_" + me.uid, un = l => l.filter(x => { const k = att[td]?.m?.[x.id]; return !k || k === "a" }).length;
   hrSub("staff", FID, col("staff"), l => staff = l); hrSub("att", FID + td + "s", query(col("attend"), where("day", "in", [y, td])), l => att = Object.fromEntries(l.map(x => [x.id, x])));
-  const G = x => x.grp || "بدون قسم", ready = hrOk.staff && hrOk.att, day = supBack ? y : td, all = working(day), gs = [...new Set(all.map(G))]; if (supGrp === null) supGrp = ls.get(gk, ""); const g = gs.length > 1 && gs.includes(supGrp) ? supGrp : "", pick = l => l.filter(x => !g || G(x) === g);
+  const G = x => x.grp || "بدون قسم", ready = hrOk.staff && hrOk.att, sv = ready && shUse() ? shPick("sup") : "*", bk = supBack ?? (shNight(sv) ? 1 : 0), day = bk ? y : td, all = working(day), gs = [...new Set(all.map(G))]; if (supGrp === null) supGrp = ls.get(gk, ""); const g = gs.length > 1 && gs.includes(supGrp) ? supGrp : "", inG = l => l.filter(x => !g || G(x) === g), pick = l => inG(l).filter(x => inSh(x, day, sv));
   // نقطة حمرا لحد ما يخلص تسجيل اليوم
-  $("attn").innerHTML = pm || (ready && !isOff(td) && un(pick(working(td)))) ? dot : ""; if (!on) return; if (tog && attV === "prod") return paper();
+  $("attn").innerHTML = pm || (ready && !isOff(td) && un(inG(working(td)).filter(x => inSh(x, td, sv) && shBegun(x, td)))) ? dot : ""; if (!on) return; if (tog && attV === "prod") return paper();
   if (hrSubs.staff?.err || hrSubs.att?.err) { $("nform").hidden = true; box.innerHTML = tog + `<div class="empty">ما قدرت أفتح قائمة الحضور. احكي مع المدير.</div><button type="button" class="btn wide" data-retry="1">🔄 جرّب مرة تانية</button>`; return }
   $("nform").hidden = !ready || !staff.length; if (!ready) { box.innerHTML = tog + `<div class="empty">⏳ جاري التحميل…</div>`; return }
   if (!staff.length) { box.innerHTML = tog + `<div class="empty">ما في أسماء لسا. الإدارة بتضيف الموظفين، وبيطلعوا هون لحالهم.</div>`; return }
   const l = pick(all), D = att[day], m = D?.m || {}, n = l.filter(x => !m[x.id]).length, ab = l.filter(x => isAbs(m[x.id])).length, ask = l.filter(x => m[x.id] === "a"), here = l.filter(x => m[x.id] === "p" || m[x.id] === "l").length, lbl = d => `${WD[dOf(d).getDay()]} ${+d.slice(8)}/${+d.slice(5, 7)}`;
-  box.dataset.day = day; const nf = all.find(x => x.id === noteFor); if (!nf) noteFor = ""; $("nwho").hidden = !nf; $("nwho").textContent = nf ? `عن ${nf.name} ✕` : ""; $("ntxt").placeholder = nf ? "اكتب أو سجّل صوت…" : supBack ? "ملاحظة على يوم مبارح…" : "ملاحظة على اليوم…";
-  box.innerHTML = tog + `<div class="sg2" role="group" aria-label="اليوم"><button type="button" data-back="0" aria-pressed="${!supBack}">اليوم، ${lbl(td)}</button><button type="button" data-back="1" aria-pressed="${!!supBack}">مبارح، ${lbl(y)}</button></div>
+  box.dataset.day = day; const nf = all.find(x => x.id === noteFor); if (!nf) noteFor = ""; $("nwho").hidden = !nf; $("nwho").textContent = nf ? `عن ${nf.name} ✕` : ""; $("ntxt").placeholder = nf ? "اكتب أو سجّل صوت…" : bk ? "ملاحظة على يوم مبارح…" : "ملاحظة على اليوم…";
+  box.innerHTML = tog + `<div class="sg2" role="group" aria-label="اليوم"><button type="button" data-back="0" aria-pressed="${!bk}">اليوم، ${lbl(td)}</button><button type="button" data-back="1" aria-pressed="${!!bk}">مبارح، ${lbl(y)}</button></div>
+  ${shUse() ? shPills(inG(all), day, sv) : ""}
   ${gs.length > 1 ? `<div class="gch" role="group" aria-label="القسم">${["", ...gs].map(k => `<button type="button" data-grp="${esc(k)}" aria-pressed="${g === k}">${esc(k || "الكل")}</button>`).join("")}</div>` : ""}
   ${kpi([[l.length, "موظف"], [here, "حاضر"], [ab, "غايب", ab ? "bad" : ""], [n, "باقي"]])}
-  ${supBack ? `<p class="okl askl">⚠️ عم تسجّل على يوم مبارح.</p>` : ""}${isOff(day) ? `<p class="okl">يوم عطلة. سجّل بس إذا كان في شغل.</p>` : ""}${n ? `<button type="button" class="btn wide" data-all="p">✅ ${n === l.length ? "الكل حاضر" : `الباقي حاضرين (${n})`}</button>${n === l.length ? `<p class="okl">اكبسها أول شي، وبعدين غيّر بس اللي ما إجا.</p>` : ""}` : ask.length ? `<p class="okl askl">باقي تحدد إذا الغياب مبرر: ${ask.map(x => esc(x.name)).join("، ")}</p>` : l.length ? `<p class="okl">✅ خلص التسجيل</p>${tog && !prodCfg().l.every(x => pGot(pDoc(day), x.id)) ? `<button type="button" class="ghost" data-av="prod">⚖️ كمّل على ورقة الإنتاج</button>` : ""}` : ""}${dayNotes(D, all)}` +
-    byGrp(l, x => `<div class="hrow"><div class="hn"><b>${esc(x.name)}</b>${m[x.id] === "v" ? `<small>🌴 إجازة موافق عليها</small>` : ""}<div class="nl">${x.job ? `<small>${esc(x.job)}</small>` : ""}<button type="button" class="ntb" data-nf="${esc(x.id)}" aria-label="ملاحظة على ${esc(x.name)}">📝 ملاحظة</button></div></div>${attBtns(x, D, ["p", "l", "a"])}${notesHtml(notesOf(D, x.id))}</div>`);
+  <div id="svw">${attSave()}</div>${bk ? `<p class="okl askl">${shNight(sv) ? `🌙 ${esc(shName(sv))} بلّشت مبارح، فالتسجيل على يوم مبارح.` : "⚠️ عم تسجّل على يوم مبارح."}</p>` : ""}${isOff(day) ? `<p class="okl">يوم عطلة. سجّل بس إذا كان في شغل.</p>` : ""}${n && shMix(l, day) ? `<p class="okl">باقي ${n}. اختار الوردية من فوق حتى تسجّلهم مرة وحدة.</p>` : n ? `<button type="button" class="btn wide" data-all="p">✅ ${n === l.length ? "الكل حاضر" : `الباقي حاضرين (${n})`}</button>${n === l.length ? `<p class="okl">اكبسها أول شي، وبعدين غيّر بس اللي ما إجا.</p>` : ""}` : ask.length ? `<p class="okl askl">باقي تحدد إذا الغياب مبرر: ${ask.map(x => esc(x.name)).join("، ")}</p>` : l.length ? `<p class="okl">✅ خلص التسجيل</p>${tog && !prodCfg().l.every(x => pGot(pDoc(day), x.id)) ? `<button type="button" class="ghost" data-av="prod">⚖️ كمّل على ورقة الإنتاج</button>` : ""}` : `<p class="okl">ما في حدا بهالوردية.</p>`}${sv === "-" || !shUse() ? shNone(l, day) : ""}${dayNotes(D, all)}` +
+    byGrp(l, x => `<div class="hrow"><div class="hn"><b>${esc(x.name)}</b>${m[x.id] === "v" ? `<small>🌴 إجازة موافق عليها</small>` : ""}${clashHtml(x, D)}<div class="nl">${x.job ? `<small>${esc(x.job)}</small>` : ""}<button type="button" class="ntb" data-nf="${esc(x.id)}" aria-label="ملاحظة على ${esc(x.name)}">📝 ملاحظة</button>${shBtn(x, day)}</div></div>${attBtns(x, D, ["p", "l", "a"])}${notesHtml(notesOf(D, x.id))}</div>`);
+}
+// هل وصل التسجيل للسيرفر؟ أهم سؤال عند المشرف قبل ما يسكّر التلفون
+// منغيّر سطر الحفظ لحاله بدون ما نعيد رسم القائمة، حتى ما يضيع "حذف؟" أو صوت عم يشتغل
+const attLine = () => { const e = $("svw"); if (e && me) e.innerHTML = attSave() };
+function attSave() {
+  const w = ops.filter(o => o.a && o.s === "w" && Date.now() - o.at > 1200).length, b = ops.filter(o => o.a && o.s === "b").length;
+  return b ? `<button type="button" class="svl bad" data-sync="1">🔴 ${b} تسجيل ما انحفظ. اكبس هون</button>` : w ? `<p class="svl wait">⏳ محفوظ عالتلفون، وبيوصل لحاله لما يرجع النت (${w})</p>` : attOk ? `<p class="svl ok">✓ وصل التسجيل للسيرفر <bdi>${hm(attOk)}</bdi></p>` : "";
 }
 $("nwho").onclick = () => { noteFor = ""; drawAtt() };
 $("nform").onsubmit = async e => {
   e.preventDefault(); const t = $("ntxt").value.trim().slice(0, 1000), day = $("attbody").dataset.day, s = noteFor; if (!day || (!t && !pend.n && rec?.w !== "n")) return;
-  const a = await prep($("nform"), "n", "ما انضافت الملاحظة"); if (a === null || (!t && !a)) return; $("ntxt").value = ""; noteFor = "";
+  const a = await prep($("nform"), "n", "ما انضافت الملاحظة"); if (a === null || (!t && !a)) return; $("ntxt").value = ""; drSave("ntxt"); noteFor = "";
   const id = uid(), w = writeBatch(fs), by = { by: me.name, uid: me.uid, at: Date.now() }, n = { s, x: t, ...by };
   if (a) { n.f = "note_" + id; n.v = a.secs; fileCache[n.f] = a.data; w.set(dc("attend", n.f), { day: n.f, mo: n.f.slice(0, 7), data: a.data, ...by }) }
   w.set(dc("attend", day), { day, mo: day.slice(0, 7), nt: { [id]: n }, ...by }, { merge: true }); drawAtt(); toast("📝 انضافت الملاحظة", s ? "على " + stName(s) : "على " + (day === today() ? "اليوم" : "مبارح"));
@@ -1011,15 +1224,17 @@ $("attbody").onclick = e => {
   const b = e.target.closest("button"), d = b?.dataset, day = $("attbody").dataset.day; if (!b) return;
   if ("av" in d) { attV = d.av; drawAtt(); $("attsc").scrollTop = 0; return } if (prodTap(d)) return;
   if (d.retry) { ["staff", "att"].forEach(k => { hrSubs[k]?.off(); delete hrSubs[k] }); return drawAtt() }
+  if (d.sync) return syncOpen(); const gg = $("attbody").querySelector("[data-grp][aria-pressed=true]")?.dataset.grp, lg = working(day).filter(x => !gg || (x.grp || "بدون قسم") === gg), sv = shUse() ? shPick("sup") : "*";
+  if (shTap(d, day, "sup", lg, drawAtt)) return;
   if (d.back) { supBack = +d.back; drawAtt(); $("attsc").scrollTop = 0; return }
   if ("grp" in d) { supGrp = d.grp; ls.set("attg_" + FID + "_" + me.uid, supGrp); return drawAtt() }
-  if (d.all) { const g = $("attbody").querySelector("[data-grp][aria-pressed=true]")?.dataset.grp; return attAll(working(day).filter(x => !g || (x.grp || "بدون قسم") === g), day, "p") }
+  if (d.all) return attAll(lg.filter(x => inSh(x, day, sv)), day, "p");
   if (d.a === "play") return playVoice(d.f); if (d.nx) return noteDel(b, day);
   if (d.nf) { noteFor = d.nf; drawAtt(); return $("ntxt").focus() }
   if (d.st || d.ab || d.why) attTap(d, day);
 };
 // التطبيق بيضل مفتوح من يوم ليوم: مع بداية يوم جديد منرجع عاليوم، حتى ما ينكتب الحضور على يوم غلط
-const dayTick = () => { if (!me || dayNow === today()) return; if (hrDay === dayNow) hrDay = today(); if (pDay === dayNow) pDay = ""; dayNow = today(); supBack = 0; drawHr() };
+const dayTick = () => { if (!me || dayNow === today()) return; if (hrDay === dayNow) hrDay = today(); if (pDay === dayNow) pDay = ""; dayNow = today(); supBack = null; drawHr() };
 setInterval(dayTick, 20000); document.addEventListener("visibilitychange", () => { if (!document.hidden) dayTick() });
 const PK = ["phone", "end", "note"], SK = ["name", "job", "grp", "start", "leave", "uid", "sh"];
 // رقم سري من 4 خانات، ما بيتكرر، وبدون الأرقام السهلة
@@ -1048,14 +1263,15 @@ $("hrbody").onclick = async e => {
   }
   if (d.a === "play") return playVoice(d.f); if (d.nx) return noteDel(b, hrDay);
   if (d.st || d.ab || d.why) return attTap(d, hrDay);
-  if (d.all) { if (d.all === "a" && !twoTap(b, "متأكد؟ كلهم غايبين")) return; return attAll(working(hrDay), hrDay, d.all) }
+  if (d.all) { if (d.all === "a" && !twoTap(b, "متأكد؟ كلهم غايبين")) return; return attAll(working(hrDay).filter(x => inSh(x, hrDay, shUse() ? shPick("hr") : "*")), hrDay, d.all) }
+  if (shTap(d, hrDay, "hr", working(hrDay), drawHr)) return;
   if (d.left) { hrLeft = !hrLeft; return drawHr() }
   if (d.add) return staffDlg(null);
   if (d.ed) return staffDlg(staff.find(x => x.id === d.ed));
   if (d.lv) { if (hrSeg !== "my" && hrSeg !== "leave") go("leave"); return lvDlg() }
   if (d.ok || d.no) { const v = lvNew.find(x => x.id === (d.ok || d.no)); if (!v) return; if (d.no && !twoTap(b, "متأكد؟ رفض")) return; return lvDecide(v, d.ok ? "ok" : "no") }
   if (d.cx) { const v = lvYear.find(x => x.id === d.cx); if (v && twoTap(b, "متأكد؟")) lvDecide(v, "x"); return }
-  if (d.wd) { if (twoTap(b, "متأكد؟")) updateDoc(dc("leaves", d.wd), { status: "x" }).catch(er => fail("ما انلغى الطلب", er)); return }
+  if (d.wd) { if (twoTap(b, "متأكد؟")) { const v = lvMine.find(x => x.id === d.wd) || {}, w = writeBatch(fs); w.update(dc("leaves", d.wd), { status: "x" }); logOp(w, "leave_x", { title: v.name || me.name, to: v.from ? lvSpan(v) : "" }); w.commit().catch(er => fail("ما انلغى الطلب", er)) } return }
   if (d.xl) return hrExport(b);
   const used = new Set(Object.values(pins)), add = l => { if (!l.length) return toast("ما انضاف حدا", "الأسماء موجودة من قبل أو القائمة فاضية"); for (let i = 0; i < l.length; i += 100) { const w = writeBatch(fs), p = l.slice(i, i + 100); p.forEach(o => newStaff(w, o, used)); logOp(w, "staff_add", { title: p.map(o => o.name).join("، ").slice(0, 300) }); w.commit().catch(er => fail("ما انضافوا الموظفين", er)) } };
   if (d.pins) return giveFile(xlsx("الأرقام السرية", [["الموظف", "القسم", "الرقم السري"], ...sortSt(staff.filter(x => x.on !== false)).map(x => [x.name, x.grp || "", pins[x.id] || ""])]), "الأرقام-السرية.xlsx");
@@ -1063,7 +1279,7 @@ $("hrbody").onclick = async e => {
   if (d.imp) return add(activeUsers().filter(u => !staff.some(x => x.uid === u.id)).map(u => ({ name: u.name, job: RL[u.role], uid: u.id })));
   if (d.paste) {
     const has = new Set(staff.map(x => x.name.trim())), l = [], dt = s => { const t = digits(s), a = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/), c = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/), [y, m, q] = a ? [a[1], a[2], a[3]] : c ? [c[3], c[2], c[1]] : []; return y && +m <= 12 && +q <= 31 ? `${y}-${m.padStart(2, "0")}-${q.padStart(2, "0")}` : "" };
-    $("stlist").value.split("\n").forEach(r => { const c = r.split(/\t|،|,|;/).map(x => x.trim()), n = (c[0] || "").slice(0, 60); if (!n || has.has(n)) return; has.add(n); l.push({ name: n, job: (c[1] || "").slice(0, 60), grp: (c[2] || "").slice(0, 40), phone: digits(c[3]).slice(0, 25), start: dt(c[4]) }) });
+    $("stlist").value.split("\n").forEach(r => { const c = r.split(/\t|،|,|;/).map(x => x.trim()), n = (c[0] || "").slice(0, 60); if (!n || has.has(n)) return; has.add(n); l.push({ name: n, job: (c[1] || "").slice(0, 60), grp: (c[2] || "").slice(0, 40), phone: digits(c[3]).slice(0, 25), start: dt(c[4]), sh: (s => (shs().find(z => z.name === s) || shs()[+digits(s) - 1])?.id || "")(c[5] || "") }) });
     $("stlist").value = ""; $("stpaste").open = false; return add(l);
   }
 };
@@ -1071,7 +1287,7 @@ $("hrbody").onclick = async e => {
 function staffDlg(x) {
   stId = x?.id || ""; $("stform").reset(); $("sth").textContent = x ? "✏️ " + x.name : "👥 موظف جديد"; $("sterr").textContent = ""; const v = { ...x, ...(x ? pickF(priv[x.id] || {}, PK) : {}) };
   for (const k of [...SK, ...PK]) if (k !== "uid" && k !== "sh") $("st_" + k).value = v[k] ?? "";
-  $("st_sh").innerHTML = `<option value="">متغيّر (حسب وقت دخوله)</option>` + hrCfg().sh.map(s => `<option value="${esc(s.id)}">${esc(s.name)} ${s.from}-${s.to}</option>`).join(""); $("st_sh").value = hrCfg().sh.some(s => s.id === v.sh) ? v.sh : ""; $("st_pinl").hidden = !gateOn(); $("st_pin").value = x ? pins[x.id] || "" : newPin(new Set(Object.values(pins)));
+  $("st_sh").innerHTML = `<option value="">بدون وردية محددة</option>` + hrCfg().sh.map(s => `<option value="${esc(s.id)}">${esc(s.name)} ${esc(s.from)}-${esc(s.to)}</option>`).join(""); $("st_sh").value = hrCfg().sh.some(s => s.id === v.sh) ? v.sh : ""; $("st_pinl").hidden = !gateOn(); $("st_pin").value = x ? pins[x.id] || "" : newPin(new Set(Object.values(pins)));
   $("stgrps").innerHTML = [...new Set(staff.map(s => s.grp).filter(Boolean))].map(g => `<option value="${esc(g)}"></option>`).join("");
   const used = new Set(staff.filter(s => s.id !== stId).map(s => s.uid)), us = activeUsers().filter(u => !used.has(u.id)); if (x?.uid && !us.some(u => u.id === x.uid)) us.push({ id: x.uid, name: (nameOf(x.uid) || x.name) + " (موقوف)" });
   $("st_uid").innerHTML = `<option value="">بدون حساب</option>` + us.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join(""); $("st_uid").value = x?.uid || "";
@@ -1090,8 +1306,8 @@ $("stform").onsubmit = e => {
   if (!p.name) return $("sterr").textContent = "اكتب اسم الموظف.";
   if (staff.some(s => s.id !== stId && s.on !== false && s.name.trim() === p.name)) return $("sterr").textContent = "في موظف بنفس الاسم. ضيف اسم الأب أو الكنية حتى تفرّق بينهم.";
   const pin = digits($("st_pin").value).trim(); if (gateOn() && !/^\d{4}$/.test(pin)) return $("sterr").textContent = "الرقم السري لازم يكون 4 أرقام."; if (pin && Object.entries(pins).some(([k, v]) => k !== stId && v === pin)) return $("sterr").textContent = "هالرقم السري مستعمل لموظف تاني.";
-  const L = { sh: "وقت الدوام", name: "الاسم", job: "الوظيفة", grp: "القسم", start: "تاريخ البدء", leave: "أيام الإجازة", uid: "الحساب", phone: "الموبايل", end: "نهاية العقد", note: "الملاحظة" }, old = x ? { ...x, ...(priv[x.id] || {}) } : {};
-  const ch = Object.keys(L).filter(k => String(old[k] ?? "") !== String(p[k])).map(k => L[k]); if (x && (pins[x.id] || "") !== pin) ch.push("الرقم السري"); if (x && !ch.length) return $("stdlg").classList.remove("on"); staffSave(p, x ? ch.join("، ") : "", pin);
+  const L = { sh: "الوردية", name: "الاسم", job: "الوظيفة", grp: "القسم", start: "تاريخ البدء", leave: "أيام الإجازة", uid: "الحساب", phone: "الموبايل", end: "نهاية العقد", note: "الملاحظة" }, old = x ? { ...x, ...(priv[x.id] || {}) } : {};
+  const ch = Object.keys(L).filter(k => String(old[k] ?? "") !== String(p[k])).map(k => { const f = v => k === "sh" ? shName(v) : k === "uid" ? nameOf(v) || "بدون" : v === "" || v == null ? "فاضي" : v; return x ? `${L[k]}: ${f(old[k])} صار ${f(p[k])}` : L[k] }); if (x && (pins[x.id] || "") !== pin) ch.push("الرقم السري"); if (x && !ch.length) return $("stdlg").classList.remove("on"); staffSave(p, x ? ch.join("، ") : "", pin);
 };
 $("stoff").onclick = e => { const x = staff.find(s => s.id === stId); if (!x) return; if (x.on === false) return staffSave({ on: true, left: "" }, "رجع عالعمل"); const g = gvOut(x); if (!twoTap(e.target, g.length ? `معه عهدة: ${g.map(gvTxt).join("، ")}. متأكد إنه ترك العمل؟` : "متأكد إنه ترك العمل؟")) return; staffSave({ on: false, left: today() }, "ترك العمل"); if (g.length) toast(`🧰 ${x.name} بعده معه عهدة`, g.map(gvTxt).join("، ") + ". اكبس هون لما يرجّعها", () => fileDlg(x.id, "g")) };
 $("stdel").onclick = e => { const x = staff.find(s => s.id === stId); if (!x || !twoTap(e.target, "متأكد؟ بينحذف هو وملفه كله")) return; const w = writeBatch(fs), X = xp(x.id); w.delete(dc("staff", x.id)); w.delete(dc("staffp", x.id)); w.delete(dc("staffp", "x_" + x.id)); [...ents(X.d), ...ents(X.w)].forEach(v => { if (v.f) w.delete(dc("sdocs", v.f)) }); w.delete(dc("pins", x.id)); logOp(w, "staff_del", { title: x.name }); $("stdlg").classList.remove("on"); w.commit().catch(er => fail("ما انحذف الموظف", er)) };
@@ -1342,8 +1558,8 @@ async function backup(months) {
     ["حسابات التطبيق", [["الاسم", "اليوزر نيم", "الدور", "الحالة"], ...Object.values(users).map(u => [u.name, u.username, RL[u.role] || "", u.active ? "فعّال" : "موقوف"])]]
   ];
   if (S0 && P0 && A0 && L0) sheets.splice(4, 0,
-    ["الموظفين", [["الاسم", "الوظيفة", "القسم", "الموبايل", "تاريخ البدء", "نهاية العقد", "ملاحظة", "الحالة"], ...sortSt([...S]).map(x => [x.name, x.job || "", x.grp || "", priv[x.id]?.phone || "", x.start || "", priv[x.id]?.end || "", priv[x.id]?.note || "", x.on === false ? "ترك العمل " + (x.left || "") : "عم يشتغل"])]],
-    ["الدوام", [["التاريخ", "اليوم", "الموظف", "القسم", "الحالة", "الغياب", "السبب", "دخول", "خروج"], ...A1.flatMap(D => Object.entries(D.m || {}).filter(([id, q]) => K(q) && sn(id)).map(([id, q]) => [D.day, WD[dOf(D.day).getDay()], sn(id).name, sn(id).grp || "", K(q), q === "a" ? "ما تحدد" : ABS[q] || "", D.n?.[id] || "", D.t?.[id]?.i ? hm(D.t[id].i) : "", D.t?.[id]?.o ? hm(D.t[id].o) : ""]))]],
+    ["الموظفين", [["الاسم", "الوظيفة", "القسم", "الموبايل", "تاريخ البدء", "نهاية العقد", "ملاحظة", "الحالة", "الوردية"], ...sortSt([...S]).map(x => [x.name, x.job || "", x.grp || "", priv[x.id]?.phone || "", x.start || "", priv[x.id]?.end || "", priv[x.id]?.note || "", x.on === false ? "ترك العمل " + (x.left || "") : "عم يشتغل", shGet(x.sh)?.name || ""])]],
+    ["الدوام", [["التاريخ", "اليوم", "الموظف", "القسم", "الحالة", "الغياب", "السبب", "دخول", "خروج", "الوردية"], ...A1.flatMap(D => Object.entries(D.m || {}).filter(([id, q]) => K(q) && sn(id)).map(([id, q]) => [D.day, WD[dOf(D.day).getDay()], sn(id).name, sn(id).grp || "", K(q), q === "a" ? "ما تحدد" : ABS[q] || "", D.n?.[id] || "", D.t?.[id]?.i ? hm(D.t[id].i) : "", D.t?.[id]?.o ? hm(D.t[id].o) : "", shGet(D.s?.[id] || sn(id).sh)?.name || ""]))]],
     ["ملاحظات المشرف", [["التاريخ", "الموظف", "الملاحظة", "كتبها"], ...A1.flatMap(D => notesOf(D).map(n => [D.day, n.s ? sn(n.s)?.name || "موظف" : "اليوم كله", noteTxt(n), n.by || ""]))]],
     ["الإجازات", [["الموظف", "النوع", "من", "لـ", "عدد الأيام", "الحالة", "مين قرر", "ملاحظة"], ...L.sort((a, b) => b.from.localeCompare(a.from)).map(v => [v.name, LV[v.type] || "", v.from, v.to, v.days, (LVS[v.status] || "").replace(/^\S+ (?=.)/, m => /[\u0600-\u06ff]/.test(m) ? m : ""), v.decBy || "", v.note || ""])]],
     ["وثائق الموظفين", [["الموظف", "الوثيقة", "الرقم", "بتخلص بتاريخ", "ملاحظة", "في صورة", "سجّلها"], ...XF("d").map(([x, v]) => [x.name, v.t || "", v.no || "", v.exp || "", v.n || "", v.f ? "نعم" : "", v.by || ""])]],
@@ -1384,7 +1600,10 @@ $("hrsave").onclick = () => {
   const n = (k, mx) => Math.max(0, Math.min(mx, +digits($("hr_" + k).value).replace("٫", ".") || 0)), hol = $("hr_hol").value.split("\n").map(l => digits(l).trim()).filter(Boolean), bad = hol.find(l => !/^\d{4}-\d{2}-\d{2}/.test(l)); if (bad) return $("hrdirty").textContent = `سطر العطلة "${bad.slice(0, 30)}" لازم يبلّش بتاريخ متل 2027-01-01`;
   const tl = (i, d) => { const l = [...new Set($(i).value.split("\n").map(x => x.trim().slice(0, 40)).filter(Boolean))].slice(0, 30); return l.length ? l : d };
   const sh = shd.filter(s => s.from && s.to && s.from !== s.to).map(s => ({ ...s, name: s.name.trim() || "دوام" })), w = writeBatch(fs);
-  w.update(dc("config", "main"), { hr: { off: [...$("hroff").querySelectorAll("input:checked")].map(i => +i.value), l1: n("l1", 365), l2: n("l2", 365), l3: n("l3", 365), gr: n("gr", 240), hol: hol.slice(0, 60), ph: $("hr_ph").checked, sh: sh.length ? sh : SHD, da: n("da", 365), a1: n("a1", 365), a2: n("a2", 365), a3: n("a3", 365), a4: n("a4", 365), dt: tl("hr_dt", DTY), gt: tl("hr_gt", GTY) } }); logOp(w, "hr_cfg"); hrd = false; $("hrdirty").textContent = "";
+  const hr0 = hrCfg(), hr1 = { off: [...$("hroff").querySelectorAll("input:checked")].map(i => +i.value), l1: n("l1", 365), l2: n("l2", 365), l3: n("l3", 365), gr: n("gr", 240), hol: hol.slice(0, 60), ph: $("hr_ph").checked, sh: sh.length ? sh : SHD, da: n("da", 365), a1: n("a1", 365), a2: n("a2", 365), a3: n("a3", 365), a4: n("a4", 365), dt: tl("hr_dt", DTY), gt: tl("hr_gt", GTY) };
+  const HL = { off: ["العطلة", v => v.map(i => WD[i]).join(" و") || "بدون"], sh: ["الورديات", v => v.map(s => `${s.name} ${s.from}-${s.to}`).join(" و")], gr: ["التأخير بعد"], hol: ["العطل الرسمية", v => v.length], l1: ["إجازة أول 5 سنين"], l2: ["إجازة 5-10"], l3: ["إجازة فوق 10"], da: ["تنبيه الوثائق"], dt: ["أنواع الوثائق", v => v.length], gt: ["العهدة", v => v.length], a1: ["إنذار متفرقة"], a2: ["إنذار متصلة"], a3: ["فصل متفرقة"], a4: ["فصل متصلة"] };
+  const to = Object.entries(HL).filter(([k]) => JSON.stringify(hr0[k]) !== JSON.stringify(hr1[k])).map(([k, [t, f = v => v]]) => `${t}: ${f(hr0[k])} صار ${f(hr1[k])}`).join("، ");
+  w.update(dc("config", "main"), { hr: hr1, lg: logOp(w, "hr_cfg", { to }) }); hrd = false; $("hrdirty").textContent = "";
   w.commit().catch(e => fail("ما انحفظت الإعدادات", e)); toast("✓ انحفظت الإعدادات", "الموارد البشرية");
 };
 /* ---------- شاشة الباب ---------- */
@@ -1466,7 +1685,7 @@ function drawToday() {
   const why = x => { const q = m[x.id]; return q === "a" ? "لسا ما تحدد" : ABS[q] + (q === "e" && D.n?.[x.id] ? "، " + D.n[x.id] : "") }, line = (t, l, f = x => esc(x.name)) => l.length ? `<p><b>${t}:</b> ${l.map(f).join("، ")}</p>` : "";
   const yw = working(y), ym = tatt[y]?.m || {}, yab = yw.filter(x => isAbs(ym[x.id])).length, yh = yw.filter(x => ym[x.id] === "p" || ym[x.id] === "l").length;
   const att0 = err ? `<p>ما قدرت أفتح بيانات الحضور. تأكد إنك نشرت القواعد (Rules) بـ Firebase.</p><button type="button" class="ghost" data-retry="1">🔄 جرّب مرة تانية</button>` : !ready ? `<p>⏳ جاري التحميل…</p>` : !staff.length ? `<p>ما في موظفين لسا.</p><button type="button" class="ghost" data-hr="staff">👥 ضيف الموظفين</button>`
-    : `${isOff(td) ? `<p>اليوم عطلة.</p>` : ""}${un === W.length ? (isOff(td) ? "" : `<p class="askl">لسا ما انسجّل حضور اليوم.</p>`) : `<p><b>${here}</b> حاضر من ${W.length}${un ? `، وباقي ${un} ما انسجّلوا` : ""}</p>`}${line("❌ غايب", ab, x => `${esc(x.name)} <small>(${esc(why(x))})</small>`)}${line("⏰ متأخر", lt)}${line("🌴 إجازة", vac)}${yh + yab ? `<p class="mu">مبارح: ${yh} حاضر${yab ? `، ${yab} غايب` : ""}</p>` : ""}<button type="button" class="ghost" data-hr="att">🗓 افتح الدوام</button>`;
+    : `${isOff(td) ? `<p>اليوم عطلة.</p>` : ""}${un === W.length ? (isOff(td) ? "" : `<p class="askl">لسا ما انسجّل حضور اليوم.</p>`) : `<p><b>${here}</b> حاضر من ${W.length}${un ? `، وباقي ${un} ما انسجّلوا` : ""}</p>`}${shUse() ? shs().map(s => { const q = W.filter(x => shOf(x, td) === s.id), h = q.filter(x => m[x.id] === "p" || m[x.id] === "l").length, u = q.filter(x => !m[x.id]).length; return !q.length ? "" : `<p><b>${esc(s.name)}:</b> ${u === q.length ? (Date.now() < shSpan(s, td)[0] ? `بتبلّش <bdi>${esc(s.from)}</bdi>` : "لسا ما انسجّلت") : `${h} حاضر من ${q.length}${u ? `، وباقي ${u}` : ""}`}</p>` }).join("") : ""}${line("❌ غايب", ab, x => `${esc(x.name)} <small>(${esc(why(x))})</small>`)}${line("⏰ متأخر", lt)}${line("🌴 إجازة", vac)}${yh + yab ? `<p class="mu">مبارح: ${yh} حاضر${yab ? `، ${yab} غايب` : ""}</p>` : ""}<button type="button" class="ghost" data-hr="att">🗓 افتح الدوام</button>`;
   const notes = k => { const l = notesOf(tatt[k]).map(x => x.s ? { ...x, x: `${stName(x.s) || "موظف"}: ${x.x || ""}` } : x); return l.length ? `<h3 class="ph">📝 ملاحظات المشرف ${k === td ? "اليوم" : "مبارح"} (${l.length})</h3>${notesHtml(l, true)}` : "" };
   // المشتريات: الناقص والمتأخر أول شي
   const bo = buys().filter(t => t.status !== "done"), bw = bWatch(), bnw = bo.filter(t => bst(t) === "new").length, bPart = bw.filter(t => ["part", "full"].includes(bst(t))).length, bLt = bw.filter(bLate).length;
@@ -1619,7 +1838,7 @@ $("bform").onsubmit = async e => {
   if (!item) return err("اكتب شو بدك تشتري."); if (!(qty > 0)) return err("العدد لازم يكون رقم، مثلاً 4.");
   const old = bId && tasks.find(x => x.id === bId); if (bId && (!old || !canEditB(old))) return err("هالطلب انسكّر أو انحذف، ما عاد فيك تعدّله.");
   const a = await prep($("bform"), "b", "ما زبط المرفق"); if (a === null) return err("ما زبطت الصورة. جرّب غيرها، أو ابعت الطلب بدونها.");
-  const b = writeBatch(fs), f = { title: item, qty, unit: v("unit"), cat: v("cat"), forD, why: v("why"), note: v("note"), prio: bUrg }, sf = x => { const id = "f" + uid(); fileCache[id] = x.data; b.set(dc("files", id), { data: x.data, uid: me.uid, at: Date.now() }); return { fileId: id, vs: x.secs || 0 } };
+  const b = writeBatch(fs), f = { title: item, qty, unit: v("unit"), cat: v("cat"), forD, why: v("why"), note: v("note"), prio: bUrg }, sf = x => { const id = "f" + uid(); fileCache[id] = x.data; b.set(dc("files", id), { data: x.data, uid: me.uid, at: Date.now(), ch: old?.dept || buyDept() }); return { fileId: id, vs: x.secs || 0 } };
   if (!old) {
     const o = officers(), w = o.length === 1 ? o[0] : null, id = uid();
     b.set(dc("tasks", id), { kind: "buy", ...f, ...(a ? sf(a) : {}), dept: buyDept(), who: w?.name || "", whoUid: w?.id || "", due: "", status: "todo", by: me.name, byUid: me.uid, at: Date.now() });
@@ -1719,7 +1938,7 @@ function drawABuy() {
 $("abuy").addEventListener("input", () => { bcd = true; $("bcdirty").textContent = "في تغييرات ما انحفظت" });
 $("bcsave").onclick = () => {
   const n = i => Math.max(0, Math.min(90, Math.round(pnum($(i).value) || 0))), cats = [...new Set($("bc_cats").value.split("\n").map(x => x.trim().slice(0, 30)).filter(Boolean))].slice(0, 30), w = writeBatch(fs);
-  w.update(dc("config", "main"), { buy: { dept: $("bc_dept").value || "purchasing", u: n("bc_u"), n: n("bc_n"), cats: cats.length ? cats : CATS } }); logOp(w, "buy_cfg"); bcd = false; $("bcdirty").textContent = "";
+  w.update(dc("config", "main"), { buy: { dept: $("bc_dept").value || "purchasing", u: n("bc_u"), n: n("bc_n"), cats: cats.length ? cats : CATS }, lg: logOp(w, "buy_cfg", { to: `التذكير: عاجل ${buyCfg().u} صار ${n("bc_u")}، عادي ${buyCfg().n} صار ${n("bc_n")}. الفئات: ${cats.length}` }) }); bcd = false; $("bcdirty").textContent = "";
   w.commit().catch(e => fail("ما انحفظت الإعدادات", e)); toast("✓ انحفظت الإعدادات", "المشتريات");
 };
 
@@ -1843,7 +2062,7 @@ $("apl").onclick = e => { const b = e.target.closest("[data-x]"); if (!b) return
 $("apadd").onclick = () => { pld.push({ id: "p" + uid(), name: "" }); prTouch(); drawAPl(); $("apl").lastElementChild.querySelector("input").focus() };
 $("apsave").onclick = () => {
   const l = pld.map(x => ({ id: x.id, name: x.name.trim().replace(/\s+/g, " ") })).filter(x => x.name), y = [...new Set($("ap_y").value.split("\n").map(x => x.trim().slice(0, 40)).filter(Boolean))].slice(0, 20), w = writeBatch(fs); if (new Set(l.map(x => x.name)).size < l.length) return $("apdirty").textContent = "في خطين بنفس الاسم";
-  w.update(dc("config", "main"), { prod: { l: l.slice(0, 30), y: y.length ? y : PWHY, from: prodCfg().from || today() } }); logOp(w, "prod_cfg", { to: l.map(x => x.name).join("، ").slice(0, 300) }); prd = false; $("apdirty").textContent = "";
+  w.update(dc("config", "main"), { prod: { l: l.slice(0, 30), y: y.length ? y : PWHY, from: prodCfg().from || today() }, lg: logOp(w, "prod_cfg", { to: `${prodCfg().l.map(x => x.name).join("، ")} صار ${l.map(x => x.name).join("، ")}` }) }); prd = false; $("apdirty").textContent = "";
   w.commit().catch(e => fail("ما انحفظت الإعدادات", e)); toast("✓ انحفظت الإعدادات", "الإنتاج");
 };
 
@@ -1862,7 +2081,7 @@ function drawSearch() {
 /* ================= التنقل ================= */
 function show(v) {
   if (v !== "chats") backTo = "";
-  if (v === "tasks" || v === "today") subAllDone(); if (v === "today") setTimeout(drawToday); if (v === "admin") subLog(); if (v === "hr") setTimeout(drawHr); if (v === "buy") { subDone(buyDept()); setTimeout(drawBuy) } if (v === "att") { supBack = 0; attV = ""; setTimeout(drawAtt) }
+  if (v === "tasks" || v === "today") subAllDone(); if (v === "today") setTimeout(drawToday); if (v === "admin") subLog(); if (v === "hr") setTimeout(drawHr); if (v === "buy") { subDone(buyDept()); setTimeout(drawBuy) } if (v === "att") { supBack = null; attV = ""; setTimeout(drawAtt) }
   document.querySelectorAll("nav.tabs button").forEach(x => x.setAttribute("aria-selected", x.dataset.v === v));
   document.querySelectorAll(".view").forEach(x => x.classList.toggle("on", x.id === v));
   if (v === "chats") drawMsgs(); if (v === "search") { drawSearch(); $("q").focus() } if (v === "admin" && !dirty) drawAdmin();
@@ -1892,8 +2111,8 @@ async function msgAct(e) {
   const m = msgs.find(x => x.id === el?.dataset.id) || msgs.find(x => x.id === openT); if (!m) return;
   try {
     if (a === "pick") { const p = document.createElement("span"); p.className = "picker"; p.innerHTML = RX.map(x => `<button data-a="rx" data-e="${x}">${x}</button>`).join(""); b.replaceWith(p); return }
-    if (a === "rx") { const rx = clone(m.react || {}), l = rx[b.dataset.e] || [], i = l.indexOf(me.uid); i < 0 ? l.push(me.uid) : l.splice(i, 1); rx[b.dataset.e] = l; await updateDoc(dc("messages", m.id), { react: rx }); return }
-    if (a === "pin") return await updateDoc(dc("messages", m.id), { pinned: !m.pinned });
+    if (a === "rx") { const rx = clone(m.react || {}), l = rx[b.dataset.e] || [], i = l.indexOf(me.uid); i < 0 ? l.push(me.uid) : l.splice(i, 1); rx[b.dataset.e] = l; const w = writeBatch(fs); w.quiet = 1; w.update(dc("messages", m.id), { react: rx }); return await w.commit() }
+    if (a === "pin") { const w = writeBatch(fs); w.quiet = 1; w.update(dc("messages", m.id), { pinned: !m.pinned }); return await w.commit() }
     if (a === "mk") {
       // ممكن تكون مهمة قديمة منجزة ومش محمّلة على الشاشة
       const had = navigator.onLine ? await getDoc(dc("tasks", "b" + m.id)).catch(() => null) : null;
@@ -1993,11 +2212,18 @@ function sugFor(inp) {
 $("txt").oninput = () => sugFor($("txt"));
 $("sug").onclick = e => { const b = e.target.closest("button"); if (!b) return; const i = $("txt"), pos = i.selectionStart, v = i.value, s = v.slice(0, pos).replace(/@([^\s@]*)$/, "@" + b.dataset.p + " "); i.value = s + v.slice(pos); $("sug").style.display = "none"; i.focus(); i.setSelectionRange(s.length, s.length) };
 
+/* ================= المسودة ================= */
+// اللي انكتب وما انبعت بيضل عالجهاز: إذا نزل تحديث، أو تسكّر التطبيق، أو رنّ التلفون، بيرجع بيلاقيه
+const drK = (i, k) => `drf_${FID}_${me.uid}_${i}_${k}`, drCtx = i => i === "txt" ? "c" : i === "ttxt" ? openT || "" : "n";
+function drSave(i, v = $(i).value) { if (!me) return; const k = drK(i, drCtx(i)); try { v.trim() ? ls.set(k, v) : localStorage.removeItem(k) } catch { } }
+function drLoad(i) { if (me && !$(i).value) $(i).value = ls.get(drK(i, drCtx(i)), "") }
+["txt", "ttxt", "ntxt"].forEach(i => $(i).addEventListener("input", () => drSave(i)));
+
 /* ================= الإرسال ================= */
 // ما منستنى السيرفر: Firestore بيحفظ العملية على الجهاز وبيبعتها لحاله لما يرجع النت.
 // الرسالة والصورة والمهمة بنفس الدفعة، يا بيوصلوا كلهم يا ولا شي.
 function put(b, m, att) {
-  const id = uid(); if (att) { m.fileId = "f" + id; if (att.secs) m.vs = att.secs; fileCache[m.fileId] = att.data; b.set(dc("files", m.fileId), { data: att.data, uid: me.uid, at: Date.now() }) }
+  const id = uid(); if (att) { m.fileId = "f" + id; if (att.secs) m.vs = att.secs; fileCache[m.fileId] = att.data; b.set(dc("files", m.fileId), { data: att.data, uid: me.uid, at: Date.now(), ch: m.ch }) }
   b.set(dc("messages", id), m); return id;
 }
 const newMsg = (c, text) => ({ ch: c, uid: me.uid, who: me.name, text, at: Date.now() });
@@ -2016,16 +2242,16 @@ $("sendf").onsubmit = async e => {
   e.preventDefault(); const isTask = e.submitter?.value === "task", c = ch;
   const t = $("txt").value.trim(); if ((!t && !pend[""] && rec?.w !== "") || !c) return;
   const data = await prep($("sendf"), "", "ما انبعتت الصورة"); if (data === null) return;
-  $("txt").value = ""; $("sug").style.display = "none";
+  $("txt").value = ""; drSave("txt"); $("sug").style.display = "none";
   const b = writeBatch(fs), m = newMsg(c, t), id = put(b, m, data);
   if (isTask) { const k = req({ id, ...m }); addTask("b" + id, k, b); hintEdit("b" + id, k) }
   drawMsgs.last = null;
-  b.commit().catch(er => { fail("ما انبعتت الرسالة", er); if (!$("txt").value) $("txt").value = t });
+  b.commit().catch(er => { fail("ما انبعتت الرسالة", er); if (!$("txt").value) { $("txt").value = t; drSave("txt") } });
 };
 $("tsend").onsubmit = async e => {
   e.preventDefault(); const t = $("ttxt").value.trim(), key = openT, c = ch; if ((!t && !pend.t && rec?.w !== "t") || !key) return;
   const data = await prep($("tsend"), "t", "ما انبعتت الصورة"); if (data === null) return;
-  $("ttxt").value = ""; drawThread.last = null;
+  $("ttxt").value = ""; drSave("ttxt"); drawThread.last = null;
   const b = writeBatch(fs); put(b, { ...newMsg(c, t), parent: key, ...ttlOf(key) }, data);
   b.commit().catch(er => { fail("ما انبعت الرد", er); if (!$("ttxt").value) $("ttxt").value = t });
 };
@@ -2095,7 +2321,7 @@ async function taskAct(e) {
     if (d.th) return openTask(t);
     if (d.edit) return openEdit(t);
     if (d.rev) return askReview(t.id, d.rev === "1");
-    if (d.del) { if (!b.classList.contains("warn")) { b.classList.add("warn"); b.textContent = "متأكد؟"; b.style.background = "var(--red)"; b.style.color = "#fff"; return } return await delTask(t.id) }
+    if (d.del) return await delTask(t.id);
     if (d.s) await setStatus(t.id, d.s);
   } catch (er) { fail("ما انحفظ التعديل", er) }
 }
@@ -2134,26 +2360,37 @@ $("me").onclick = () => {
   if (!me) return;
   $("pdname").textContent = me.name; $("pdinfo").textContent = `اليوزر نيم: ${me.username} · الصلاحية: ${RL[me.role]}${owner ? " · صاحب التطبيق" : ""}`;
   $("pderr").textContent = ""; $("notif").hidden = !("Notification" in window) || Notification.permission === "granted";
-  $("vert").textContent = "نسخة " + VER; drawSize();
+  $("vert").textContent = "نسخة " + VER + " · الجهاز " + DV; $("newpl").textContent = `كلمة سر جديدة (${PWMIN(lvl())} أحرف عالأقل)`; drawSize();
   $("pdlg").classList.add("on");
 };
 $("phelp").onclick = () => { $("pdlg").classList.remove("on"); tourOpen() };
 $("pver").onclick = () => { if (!navigator.serviceWorker?.controller) return location.reload(); askVer = true; $("vert").textContent = "⏳ عم شوف…"; askSw() };
 $("pclose").onclick = () => $("pdlg").classList.remove("on");
-$("logout").onclick = async () => { $("pdlg").classList.remove("on"); window.caches?.delete(IMGS).catch(() => { }); try { Object.keys(localStorage).filter(k => k.startsWith("abs_")).forEach(k => localStorage.removeItem(k)) } catch { } await signOut(auth) };
+// الخروج بيمسح كل شي عن الجهاز، فمنتأكد أول إنه كل اللي انكتب وصل
+$("logout").onclick = async () => {
+  const b = $("logout"); b.disabled = true; let all = false;
+  try { all = await Promise.race([L.waitForPendingWrites(fs).then(() => true), new Promise(r => setTimeout(() => r(false), navigator.onLine ? 7000 : 400))]) } catch { }
+  b.disabled = false; $("pdlg").classList.remove("on"); const bad = ops.filter(o => o.s === "b").length;
+  if ((!all || bad) && await askDlg("⚠️ في شي لسا ما انحفظ", `${all ? "" : `في ${ops.filter(o => o.s === "w").length || "كم"} عملية لسا ما وصلت للسيرفر. `}${bad ? `وفي ${bad} ما انحفظت. ` : ""}إذا طلعت هلأ بيروحوا، لأن الخروج بيمسح كل شي عن هالجهاز.`, "خليني، ما بدي أطلع", "اطلع وامسحهم") === false) return !all || bad ? syncOpen() : 0;
+  leaving = true; await signOut(auth);
+};
 $("notif").onclick = async () => { try { const p = await Notification.requestPermission(); $("pderr").textContent = p === "granted" ? "✓ تفعّلت التنبيهات" : "ما انسمح بالتنبيهات من إعدادات المتصفح"; $("notif").hidden = p === "granted" } catch { } };
 $("pform").onsubmit = async e => {
   e.preventDefault(); $("pderr").textContent = "";
   try {
     await reauthenticateWithCredential(auth.currentUser, EmailAuthProvider.credential(auth.currentUser.email, $("oldp").value));
+    if ($("newp").value.length < PWMIN(lvl())) return $("pderr").textContent = `كلمة السر الجديدة ${PWMIN(lvl())} أحرف عالأقل.`;
     await updatePassword(auth.currentUser, $("newp").value);
     $("pform").reset(); $("pderr").textContent = "✓ تغيرت كلمة السر";
-  } catch (er) { $("pderr").textContent = /wrong|invalid|credential/.test(er.code || "") ? "كلمة السر الحالية غلط." : /weak/.test(er.code || "") ? "كلمة السر الجديدة ضعيفة (6 أحرف عالأقل)." : "ما زبط: " + (er.message || er) }
+  } catch (er) { $("pderr").textContent = /wrong|invalid|credential/.test(er.code || "") ? "كلمة السر الحالية غلط." : /weak/.test(er.code || "") ? "كلمة السر الجديدة ضعيفة." : "ما زبط: " + (er.message || er) }
 };
 
 /* ================= الإدارة ================= */
+// صاحب التطبيق ما بيوقّفه ولا بينزّل صلاحيته مدير تاني، والقواعد كمان بترفضها
+let ownUid = "", ownAsk = false;
 function drawAdmin() {
   if (!me || lvl() < 3) return;
+  if (!ownAsk) { ownAsk = true; getDoc(doc(fs, "meta", "setup")).then(s => { ownUid = s.data()?.by || ""; if (!dirty) drawAdmin() }).catch(() => { ownAsk = false }) }
   drawAHr(); drawABuy(); drawAProd();
   if (!dirty) {
     draft = clone(cfg);
@@ -2175,9 +2412,10 @@ function drawAdmin() {
   }).join("");
   const us = Object.values(users).sort((a, b) => (b.active - a.active) || b.role - a.role || a.name.localeCompare(b.name, "ar"));
   $("appl").innerHTML = us.map(u => `<div class="arow ${u.active ? "" : "off"}" data-u="${esc(u.id)}"><span class="nm">${esc(u.name)}${u.id === me.uid ? " (إنت)" : ""} <span class="un">${esc(u.username)}</span></span>
-  <select data-f="role" aria-label="الصلاحية" ${u.id === me.uid ? "disabled" : ""}>${[1, 2, 3].map(v => `<option value="${v}" ${u.role == v ? "selected" : ""}>${RL[v]}</option>`).join("")}</select>
+  <select data-f="role" aria-label="الصلاحية" ${u.id === me.uid || u.id === ownUid ? "disabled" : ""}>${[1, 2, 3].map(v => `<option value="${v}" ${u.role == v ? "selected" : ""}>${RL[v]}</option>`).join("")}</select>
   <div class="pks">${u.role >= 3 ? `<span class="pk">⭐ المدير إله كل الصلاحيات</span>` : permBoxes(k => permOf(u, k), u.role)}${u.role < 3 && u.perms?.gate === true ? `<span class="gnote">🚪 هالحساب بيفتح شاشة الباب بس: لا محادثات، ولا مهام. إذا هو لشخص، <button type="button" class="ic" data-x="ungate">رجّعه حساب عادي</button></span>` : ""}</div>
-  ${u.id === me.uid ? "" : `<button type="button" class="ic" data-x="act" style="padding:0 10px">${u.active ? "⏸ إيقاف" : "▶ تفعيل"}</button><button type="button" class="ic" data-x="pdel" aria-label="حذف">🗑</button>`}</div>`).join("");
+  <button type="button" class="ic" data-x="ren" aria-label="تغيير اسم ${esc(u.name)}">✏️</button>
+  ${u.id === me.uid || u.id === ownUid ? "" : `<button type="button" class="ic" data-x="act" style="padding:0 10px">${u.active ? "⏸ إيقاف" : "▶ تفعيل"}</button><button type="button" class="ic" data-x="pdel" aria-label="حذف">🗑</button>`}</div>`).join("");
 }
 function touch() { dirty = true; $("adirty").textContent = "في تغييرات ما انحفظت" }
 $("achs").oninput = $("achs").onchange = e => {
@@ -2206,22 +2444,39 @@ $("abar").onclick = e => { const b = e.target.closest("[data-i]"); if (!b) retur
 let navFix = 0; ["touchstart", "wheel", "mousedown", "keydown"].forEach(v => $("admin").addEventListener(v, () => clearInterval(navFix), { passive: true }));
 const navSync = () => { if (Date.now() < navLock) return; const a = $("admin"), y = a.getBoundingClientRect().top + $("abar").offsetHeight + 40, l = navs(); let i = 0; l.forEach((n, j) => { if (n.getBoundingClientRect().top <= y) i = j }); if (a.scrollTop + a.clientHeight >= a.scrollHeight - 4 && a.scrollTop > 0) i = l.length - 1; navMark(i) };
 $("admin").addEventListener("scroll", navSync, { passive: true }); $("admin").addEventListener("scrollend", () => { navLock = 0 }); navMark(0);
+// شو تغيّر بالأقسام، بكلمات بسيطة للسجل
+function chanDiff(A, B) {
+  const o = [], who = c => Array.isArray(c.members) ? c.members.map(nameOf).filter(Boolean).join(" و") || "المدراء بس" : (c.vis || 1) > 1 ? VS[c.vis] : "الكل", wd = c => (c.words || []).filter(Boolean).join(" / ") || "العادية";
+  B.forEach(c => { const a = A.find(x => x.id === c.id); if (!a) return o.push(`+ قسم "${c.name}" (بيشوفه: ${who(c)})`); if (a.name !== c.name) o.push(`"${a.name}" صار اسمه "${c.name}"`); if (who(a) !== who(c)) o.push(`"${c.name}" كان بيشوفه ${who(a)}، صار ${who(c)}`); if (wd(a) !== wd(c)) o.push(`كلمات "${c.name}" صارت ${wd(c)}`) });
+  A.forEach(a => { if (!B.some(c => c.id === a.id)) o.push(`انحذف قسم "${a.name}"`) }); const ids = l => l.map(x => x.id).filter(i => A.some(x => x.id === i) && B.some(x => x.id === i)).join(); if (ids(A) !== ids(B)) o.push("تغيّر الترتيب"); return o.join("، ") || (JSON.stringify(A) !== JSON.stringify(B) ? "تعديل بسيط" : "");
+}
 $("asave").onclick = async () => {
   draft.channels.forEach(c => { c.name = (c.name || "").trim() || "قسم بدون اسم"; if (c.words && !c.words.some(Boolean)) delete c.words });
-  try { await updateDoc(dc("config", "main"), { channels: draft.channels, doneRule: draft.doneRule || "all", vis: visMap(draft.channels), acl: aclMap(draft.channels) }); dirty = false; $("adirty").textContent = "✓ انحفظ" }
+  const to = chanDiff(cfg.channels, draft.channels), w = writeBatch(fs);
+  if (!to) { dirty = false; $("adirty").textContent = "✓ ما في شي تغيّر"; return }
+  try { w.update(dc("config", "main"), { channels: draft.channels, doneRule: draft.doneRule || "all", vis: visMap(draft.channels), acl: aclMap(draft.channels), lg: logOp(w, "chan_cfg", { to }) }); await w.commit(); dirty = false; $("adirty").textContent = "✓ انحفظ" }
   catch (er) { fail("ما انحفظت الإعدادات", er) }
 };
 // سؤال تأكيد. بيرجّع true إذا كبس الزر التاني
 const askDlg = (h, t, no, yes) => new Promise(r => { $("cfh").textContent = h; $("cft").textContent = t; $("cfn").textContent = no; $("cfy").textContent = yes; const end = v => { $("cfdlg").classList.remove("on"); r(v) }; $("cfn").onclick = () => end(false); $("cfy").onclick = () => end(true); $("cfdlg").classList.add("on"); $("cfn").focus() });
+// سؤال جوابه كلمتين: كبسات جاهزة أو كتابة. بيرجّع null إذا تراجع
+const askTxt = (h, t, o = {}) => new Promise(r => {
+  $("wdh").textContent = h; $("wdt").textContent = t; $("wdt").hidden = !t; $("wdi").value = o.v || ""; $("wdi").maxLength = o.max || 200; $("wdi").placeholder = o.l ? "أو اكتب سبب تاني…" : ""; $("wdok").textContent = o.ok || "تمام"; $("wderr").textContent = "";
+  $("wdl").innerHTML = (o.l || []).map(x => `<button type="button" data-w="${esc(x)}">${esc(x)}</button>`).join("");
+  const end = v => { $("wdlg").classList.remove("on"); r(v) };
+  $("wdl").onclick = e => { const b = e.target.closest("[data-w]"); if (b) end(b.dataset.w) }; $("wdno").onclick = () => end(null);
+  $("wdf").onsubmit = e => { e.preventDefault(); const v = $("wdi").value.trim(); if (!v) return $("wderr").textContent = o.l ? "اختار سبب أو اكتبه." : "اكتبه أول."; end(v) };
+  $("wdlg").classList.add("on"); if (!o.l) $("wdi").focus();
+});
 const gateAsk = n => askDlg("🚪 هاد حساب جهاز الباب؟", `إذا فعّلت هالخيار${n ? ` لـ ${n}` : ""}، الحساب ما بيعود يفتح غير شاشة الأرقام السرية: لا محادثات، ولا مهام، ولا مشتريات. هو للتلفون أو التابلت المعلّق عند باب المعمل بس، مش لشخص.`, "لأ، هاد لشخص", "إي، هاد جهاز الباب");
 $("appl").onchange = async e => {
   const row = e.target.closest("[data-u]"); if (!row) return;
   const f = e.target.dataset.f, bx = e.target; if (f === "gate" && bx.checked) { bx.checked = false; if (!await gateAsk(users[row.dataset.u]?.name)) return; bx.checked = true }
   try {
     const w = writeBatch(fs), u = users[row.dataset.u];
-    if (f === "role") w.update(dc("members", row.dataset.u), { role: +e.target.value, perms: {} });
-    else w.update(dc("members", row.dataset.u), { ["perms." + f]: bx.checked, ...(f === "att" && !permOf(u, "hr") ? { "perms.prod": bx.checked } : {}) });  // ورقة الإنتاج بتمشي مع الحضور، وفيك تغيّرها بعدها لحالها
-    logOp(w, "member_edit", { title: u?.name || "", to: f === "role" ? RL[+e.target.value] : (PERMS.find(x => x[0] === f)?.[1] || f) + (e.target.checked ? " ✔" : " ✘") });
+    const lg = logOp(w, "member_edit", { title: u?.name || "", to: f === "role" ? `${RL[u?.role] || ""} صار ${RL[+e.target.value]}، بالصلاحيات العادية` : (PERMS.find(x => x[0] === f)?.[1] || f) + (bx.checked ? " ✔ (كانت ✘)" : " ✘ (كانت ✔)") });
+    if (f === "role") w.update(dc("members", row.dataset.u), { role: +e.target.value, perms: {}, lg });
+    else w.update(dc("members", row.dataset.u), { lg, ["perms." + f]: bx.checked, ...(f === "att" && !permOf(u, "hr") ? { "perms.prod": bx.checked } : {}) });  // ورقة الإنتاج بتمشي مع الحضور، وفيك تغيّرها بعدها لحالها
     await w.commit();
   } catch (er) { fail("ما انحفظت الصلاحية", er) }
 };
@@ -2229,9 +2484,15 @@ $("appl").onclick = async e => {
   const b = e.target.closest("button[data-x]"); if (!b) return; const id = b.closest("[data-u]").dataset.u, u = users[id];
   try {
     const w = writeBatch(fs);
-    if (b.dataset.x === "act") { w.update(dc("members", id), { active: !u.active }); logOp(w, "member_off", { title: u.name, to: u.active ? "موقوف" : "فعّال" }) }
-    else if (b.dataset.x === "ungate") { w.update(dc("members", id), { "perms.gate": false }); logOp(w, "member_edit", { title: u.name, to: PERMS.find(x => x[0] === "gate")[1] + " ✘" }) }
-    else { if (!b.classList.contains("warn")) { b.classList.add("warn"); b.textContent = "متأكد؟"; return } w.delete(dc("members", id)); logOp(w, "member_del", { title: u.name }) }
+    if (b.dataset.x === "act") w.update(dc("members", id), { active: !u.active, lg: logOp(w, "member_off", { title: u.name, to: u.active ? "موقوف" : "فعّال" }) });
+    else if (b.dataset.x === "ungate") w.update(dc("members", id), { "perms.gate": false, lg: logOp(w, "member_edit", { title: u.name, to: PERMS.find(x => x[0] === "gate")[1] + " ✘" }) });
+    else if (b.dataset.x === "ren") {
+      const n = (await askTxt("✏️ تغيير الاسم", u.name, { v: u.name, max: 30, ok: "حفظ" }))?.replace(/\s+/g, " "); if (!n || n === u.name) return;
+      if (Object.values(users).some(x => x.id !== id && x.name === n)) return toast("في شخص بنفس الاسم", "ضيف الكنية حتى تفرّق بينهم");
+      // الأسماء القديمة بتضل مقبولة: اللي كتبه بدون نت باسمه القديم ما بيضيع
+      w.update(dc("members", id), { name: n, old: [...new Set([...(Array.isArray(u.old) ? u.old : []), u.name])].filter(x => x !== n).slice(-5), lg: logOp(w, "member_name", { title: u.name, to: n }) });
+    }
+    else { if (!b.classList.contains("warn")) { b.classList.add("warn"); b.textContent = "متأكد؟"; return } w.delete(dc("members", id)); logOp(w, "member_del", { id: `del_${id}_${u.createdAt}`, title: u.name, to: RL[u.role] }) }
     await w.commit();
   } catch (er) { fail("ما زبط", er) }
 };
@@ -2246,33 +2507,35 @@ $("addp").onsubmit = async e => {
   let sec = null;
   try {
     // إذا اليوزر نيم إله حساب بمعمل تاني، منضيفه لهالمعمل بنفس حسابه
-    const ex = (await getDocs(query(collection(fs, "users"), where("username", "==", u), limit(1)))).docs[0];
+    const lg0 = await getDoc(doc(fs, "logins", u)).catch(() => null); let ex = lg0?.exists() ? await getDoc(doc(fs, "users", lg0.data().uid)) : null; if (ex && !ex.exists()) ex = null;
+    if (!ex && owner) ex = (await getDocs(query(collection(fs, "users"), where("username", "==", u), limit(1)))).docs[0];
     let newUid, text, fname = facs.find(f => f.id === FID)?.name || APP_NAME;
     const w = writeBatch(fs);
     if (ex) {
       newUid = ex.id;
       text = `أهلاً ${ex.data().name}، انضفت لـ ${fname} بالتطبيق. ادخل بنفس حسابك (${u}) وبدّل المعمل من فوق.`;
     } else {
-      if (p.length < 6) { $("perr").textContent = "كلمة السر 6 أحرف عالأقل."; return }
+      if (p.length < PWMIN(role)) { $("perr").textContent = `كلمة السر ${PWMIN(role)} أحرف عالأقل${role >= 3 ? " للمدير" : ""}.`; return }
       sec = initializeApp(cfgFb, "add-" + uid());
       const sa = initializeAuth(sec, { persistence: inMemoryPersistence });
       if (useEmu) connectAuthEmulator(sa, "http://127.0.0.1:9099", { disableWarnings: true });
       const cred = await createUserWithEmailAndPassword(sa, toEmail(u), p);
       await signOut(sa);
       newUid = cred.user.uid;
-      w.set(doc(fs, "users", newUid), { name, username: u, owner: false, createdIn: FID, createdAt: Date.now() });
+      w.set(doc(fs, "users", newUid), { name, username: u, owner: false, createdIn: FID, createdAt: Date.now() }); w.set(doc(fs, "logins", u), { uid: newUid });
       text = `أهلاً ${name}، هاد حسابك بتطبيق ${fname}:\nالرابط: ${location.origin + location.pathname}\nاليوزر نيم: ${u}\nكلمة السر: ${p}\n(بتقدر تغيّر كلمة السر من اسمك فوق)`;
     }
-    w.set(dc("members", newUid), { uid: newUid, name: ex ? ex.data().name : name, username: u, role, perms, active: true, createdAt: Date.now() });
-    logOp(w, "member_add", { title: ex ? ex.data().name : name, to: RL[role] });
+    const lg = logOp(w, "member_add", { title: ex ? ex.data().name : name, to: RL[role] + (role < 3 ? "، " + (permTxt(perms) || "بدون صلاحيات") : "") });
+    w.set(dc("members", newUid), { uid: newUid, name: ex ? ex.data().name : name, username: u, role, perms, active: true, createdAt: Date.now(), lg });
     await w.commit();
     $("pok").innerHTML = `<div class="msg-ok">✓ انضاف ${esc(name)}. ابعتله هالرسالة على الواتساب:</div><div class="copy" id="pmsg"></div><button class="ghost" type="button" id="pcopy">📋 نسخ الرسالة</button>`;
     $("pmsg").textContent = text;
     $("pcopy").onclick = () => navigator.clipboard?.writeText(text).then(() => $("pcopy").textContent = "✓ انتسخت").catch(() => { });
     $("addp").reset();
-  } catch (er) { $("perr").textContent = /email-already/.test(er.code || "") ? "اليوزر نيم مستخدم من قبل." : "ما انضاف: " + (er.message || er) }
+  } catch (er) { $("perr").textContent = /email-already/.test(er.code || "") ? "اليوزر نيم مستخدم من قبل. إذا الشخص موجود بمعمل تاني، صاحب التطبيق هو اللي بيقدر يضيفه، أو خلّي الشخص يدخل مرة على حسابه وجرّب بعدها." : "ما انضاف: " + (er.message || er) }
   finally { btn.disabled = false; if (sec) deleteApp(sec).catch(() => { }) }
 };
+const permTxt = p => PERMS.filter(([k]) => p[k]).map(x => x[1]).join("، ");
 const drawNewPerms = () => { const r = +$("prole").value; $("pperms").innerHTML = `<span class="wl">الصلاحيات (بتقدر تغيّرها بعدين):</span>` + permBoxes(k => DEFP(r, k), r) };
 $("prole").onchange = drawNewPerms; drawNewPerms();
 $("pperms").onchange = async e => {
@@ -2280,4 +2543,4 @@ $("pperms").onchange = async e => {
   // اللي بيسجّل الحضور بيعبّي ورقة الإنتاج كمان، إلا إذا المدير شالها
   if (k === "att") $("pperms").querySelector('[data-f="prod"]').checked = b.checked;
 };
-$("ppass").placeholder = "كلمة السر (مثلاً " + Math.random().toString(36).slice(2, 8) + ")";
+$("ppass").placeholder = "كلمة السر (مثلاً " + Array.from(crypto.getRandomValues(new Uint8Array(10)), b => "abcdefghjkmnpqrstuvwxyz23456789"[b % 31]).join("") + ")";

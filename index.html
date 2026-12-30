@@ -1,7 +1,8 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl" data-v="10">
+<html lang="ar" dir="rtl" data-v="11">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-23m7BpTVHpnP+lRsiIsAtI6MVyOBN/fe+kVwKSmMP7M='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://www.google.com; media-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com http://127.0.0.1:8080 http://127.0.0.1:9099; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>تنظيم العمل بالمعمل</title>
 <meta name="claude:search" content="تطبيق لتنظيم العمل والمهام في المعامل، يشبه Slack وTrello. فيه تسجيل دخول بيوزر نيم، وقنوات محادثة للأقسام، ولوحة مهام، وصلاحيات لكل شخص، وسجل عمليات، وأكتر من معمل. تصميم عربي من اليمين لليسار يناسب الموبايل.">
@@ -14,13 +15,13 @@
 <link rel="icon" href="icons/favicon.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet" media="print" id="gf">
 <link rel="stylesheet" href="app.css">
 <link rel="modulepreload" href="lib.js">
-<script>try{document.documentElement.style.setProperty("--z",+localStorage.getItem("fz")||1)}catch(e){}</script>
+<script>try{document.getElementById("gf").onload=function(){this.media="all"};document.documentElement.style.setProperty("--z",+localStorage.getItem("fz")||1)}catch(e){}</script>
 </head>
 <body>
-<header style="padding-top:max(10px,env(safe-area-inset-top))"><h1><span id="appname">المعمل</span> <b>·</b> تنظيم العمل</h1><select id="fac" aria-label="المعمل" hidden></select><button id="me" type="button">…</button></header>
+<header style="padding-top:max(10px,env(safe-area-inset-top))"><h1><span id="appname">المعمل</span> <b>·</b> تنظيم العمل</h1><button id="sync" type="button" aria-live="polite" hidden></button><select id="fac" aria-label="المعمل" hidden></select><button id="me" type="button">…</button></header>
 <div id="mode">جاري التحميل…</div>
 <div id="off" hidden>📴 ما في نت. اللي بتكتبه بينحفظ وبينبعت لحاله لما يرجع.</div>
 <button id="upd" type="button" hidden>🔄 في نسخة جديدة من التطبيق. اكبس هون لتفتحها.</button>
@@ -95,7 +96,7 @@
   <div id="pok"></div>
  </div>
  <div class="apanel" id="ahr" data-nav="👥 الموارد البشرية"><h3>👥 الموارد البشرية</h3><p>مين إله صلاحية هلأ (بتتغيّر من مربعات كل شخص فوق، تحت "الأشخاص"):</p><ul id="hrwho"></ul>
-  <h4>أوقات الدوام</h4><div id="hrsh"></div><button class="ghost" id="hraddsh" type="button">+ وقت دوام</button>
+  <h4>الورديات</h4><p>مشرف الوردية بيفتح تابه على الوردية الماشية، و"الكل حاضر" بتسجّل ورديته بس. نقل العامل بيصير من زر 🔄 جنب اسمه.</p><div id="hrsh"></div><button class="ghost" id="hraddsh" type="button">+ وردية</button>
   <div class="arow"><label class="tm">بينحسب متأخر بعد <input id="hr_gr" type="number" min="0" max="240" inputmode="numeric"> دقيقة</label></div>
   <label class="pk" id="hr_phl"><input type="checkbox" id="hr_ph"> العامل بيقدر يسجّل من تلفونه بالرقم الظاهر على شاشة الباب</label>
   <h4>يوم العطلة الأسبوعية</h4><div class="pks" id="hroff"></div>
@@ -119,8 +120,8 @@
  <div class="apanel" data-nav="⬇️ نسخة إكسل"><h3>⬇️ نسخة إكسل</h3><p>ملف واحد فيه المهام والمشتريات والرسائل والموظفين وملفاتهم والدوام والإجازات والإنتاج، كل شي بورقة لحاله. الصور والتسجيلات ما بتدخل بالملف. احفظه عندك كل فترة، لأنه ما في نسخة احتياطية تانية.</p>
   <div class="arow"><select id="xper" aria-label="المدة"><option value="1">هالشهر</option><option value="3" selected>آخر 3 شهور</option><option value="12">آخر سنة</option><option value="0">من الأول</option></select><button class="btn" id="xgo" type="button">⬇️ جهّز الملف</button></div>
   <p id="xst" aria-live="polite" style="margin:8px 0 0"></p></div>
- <div class="apanel" data-nav="📜 السجل"><h3>📜 سجل العمليات</h3><p>كل حذف، وكل تغيير حالة، وكل تعديل على الأشخاص، بينحفظ هون باسم اللي عمله ووقته. المهام المحذوفة بتقدر ترجّعها.</p>
-  <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="edit_task">✏️ تعديل مهام</option><option value="review">✋ بلّغ إنه خلّص</option><option value="buy">🛒 المشتريات</option><option value="hr">👥 الموارد البشرية</option><option value="prod">⚖️ الإنتاج</option><option value="member_edit">⚙️ تعديل صلاحيات</option></select>
+ <div class="apanel" data-nav="📜 السجل"><h3>📜 سجل العمليات</h3><p>كل حذف، وكل تغيير حالة، وكل تعديل على الأشخاص والأقسام والحضور، بينحفظ هون: مين عمله، وإيمت حسب ساعة السيرفر، ومن أي جهاز، وشو كان قبل. المهام المحذوفة بتقدر ترجّعها.</p>
+  <select id="lfilter" aria-label="نوع العملية"><option value="">كل العمليات</option><option value="done">✅ علّم تم</option><option value="del">🗑 الحذف</option><option value="status">تغيير حالة</option><option value="reopen">↩️ رجّع مهمة</option><option value="new_task">📌 مهام جديدة</option><option value="edit_task">✏️ تعديل مهام</option><option value="review">✋ بلّغ إنه خلّص</option><option value="buy">🛒 المشتريات</option><option value="att">🗓 تسجيل الحضور والورديات</option><option value="hr">👥 الموارد البشرية</option><option value="prod">⚖️ الإنتاج</option><option value="member_edit">⚙️ الأشخاص والأقسام</option></select>
   <div id="alog"></div></div>
 </section>
 </main>
@@ -195,7 +196,7 @@
  <div class="end"><button class="btn" id="qsave">حفظ</button><button class="ghost" type="button" id="qcancel">رجوع</button></div>
 </form></div>
 
-<div class="dlg" id="fldlg"><form id="flform" onsubmit="return false">
+<div class="dlg" id="fldlg"><form id="flform" data-ns="1">
  <div class="fh ft"><h3 id="flh">📁 ملف الموظف</h3><button class="small" type="button" id="flclose">✕ إغلاق</button></div>
  <p id="fls" class="qt"></p>
  <div id="flb"></div>
@@ -208,7 +209,7 @@
  <div class="row"><label>الوظيفة<input id="st_job" maxlength="60" autocomplete="off" placeholder="مثلاً: عامل قص"></label><label>القسم<input id="st_grp" maxlength="40" autocomplete="off" list="stgrps" placeholder="مثلاً: القص"></label></div><datalist id="stgrps"></datalist>
  <div class="row"><label>تاريخ البدء<input id="st_start" type="date"></label><label>نهاية العقد (إذا في)<input id="st_end" type="date"></label></div>
  <div class="row"><label>الموبايل<input id="st_phone" type="tel" maxlength="25" dir="ltr" autocomplete="off"></label><label>أيام إجازته بالسنة<input id="st_leave" type="number" min="0" max="365" inputmode="numeric" placeholder="لحالها حسب خدمته"></label></div>
- <div class="row"><label>وقت دوامه<select id="st_sh"></select></label><label id="st_pinl">رقمه السري لشاشة الباب<input id="st_pin" inputmode="numeric" maxlength="4" dir="ltr" autocomplete="off"></label></div>
+ <div class="row"><label>ورديته<select id="st_sh"></select></label><label id="st_pinl">رقمه السري لشاشة الباب<input id="st_pin" inputmode="numeric" maxlength="4" dir="ltr" autocomplete="off"></label></div>
  <label>حسابه بالتطبيق (إذا عنده)<select id="st_uid"></select></label>
  <label>ملاحظة (ما بيشوفها غير اللي بيدير الموظفين)<input id="st_note" maxlength="500" autocomplete="off"></label>
  <div class="msg-err" id="sterr"></div>
@@ -264,7 +265,7 @@
  <div class="gf"><button type="button" class="ghost" id="gfull">⛶ ملء الشاشة</button><button type="button" class="ghost" id="gout" hidden>🚪 تسجيل خروج من الجهاز</button></div>
  <p id="ghelp">هاي شاشة الدوام عند باب المعمل. إذا هاد تلفونك إنت، خبّر المدير يرجّع حسابك حساب عادي من الإدارة.</p>
 </div>
-<div class="dlg" id="ddlg"><form onsubmit="return false">
+<div class="dlg" id="ddlg"><form data-ns="1">
  <h3>☀️ اليوم عندك</h3>
  <div id="daylist"></div>
  <div class="end"><button class="btn" type="button" id="dmine">شوف مهامي</button><button class="ghost" type="button" id="dclose">تمام</button></div>
@@ -277,21 +278,41 @@
  <button class="ghost" type="button" id="phelp">❓ كيف بستعمل التطبيق</button>
  <button class="ghost" type="button" id="notif">🔔 تفعيل التنبيهات على هالجهاز</button>
  <label>كلمة السر الحالية<input id="oldp" type="password" autocomplete="current-password" dir="ltr"></label>
- <label>كلمة سر جديدة (6 أحرف عالأقل)<input id="newp" type="password" autocomplete="new-password" dir="ltr" minlength="6"></label>
+ <label><span id="newpl">كلمة سر جديدة</span><input id="newp" type="password" autocomplete="new-password" dir="ltr"></label>
  <div class="msg-err" id="pderr"></div>
  <div class="end"><button class="btn">تغيير كلمة السر</button><button class="ghost" type="button" id="pclose">إغلاق</button><button class="ghost" type="button" id="logout" style="margin-inline-start:auto">🚪 تسجيل خروج</button></div>
  <div class="vr"><span id="vert"></span><button type="button" id="pver">شوف إذا في تحديث</button></div>
 </form></div>
 
-<div class="dlg" id="tourd"><form onsubmit="return false">
+<div class="dlg" id="tourd"><form data-ns="1">
  <h3 id="tourh">👋 أهلاً</h3>
  <div id="tourb"></div>
  <div class="end"><button class="btn wide" type="button" id="tourx">تمام، فهمت</button></div>
 </form></div>
 
-<div class="dlg" id="cfdlg"><form onsubmit="return false">
+<div class="dlg" id="cfdlg"><form data-ns="1">
  <h3 id="cfh"></h3><p id="cft" class="qt"></p>
  <div class="end"><button class="btn" type="button" id="cfn"></button><button class="ghost" type="button" id="cfy"></button></div>
+</form></div>
+
+<div class="dlg" id="wdlg"><form id="wdf" novalidate>
+ <h3 id="wdh"></h3><p id="wdt" class="qt"></p>
+ <div class="gch wr" id="wdl" role="group" aria-label="أسباب جاهزة"></div>
+ <input id="wdi" autocomplete="off" aria-label="اكتب هون">
+ <div class="msg-err" id="wderr"></div>
+ <div class="end"><button class="btn" id="wdok"></button><button class="ghost" type="button" id="wdno">رجوع</button></div>
+</form></div>
+
+<div class="dlg" id="mvdlg"><form data-ns="1">
+ <h3 id="mvh"></h3><p id="mvt" class="qt"></p>
+ <div id="mvl"></div>
+ <div class="end"><button class="ghost" type="button" id="mvno">رجوع</button></div>
+</form></div>
+
+<div class="dlg" id="sdlg"><form data-ns="1">
+ <h3>حالة الحفظ</h3>
+ <div id="slist"></div>
+ <div class="end"><button class="ghost" type="button" id="sclose">إغلاق</button></div>
 </form></div>
 
 <div class="dlg" id="fdlg"><form id="fform">
@@ -320,8 +341,8 @@
   <p>هاي الخطوة بتنعمل مرة وحدة بس. الحساب اللي بتعمله هون بيكون حساب المدير.</p>
   <label>اسمك<input id="sn" required maxlength="30" placeholder="مثلاً: عمّار"></label>
   <label>اليوزر نيم (بالإنجليزي)<input id="su" dir="ltr" autocapitalize="none" required maxlength="30" placeholder="ammar"></label>
-  <label>كلمة السر (6 أحرف عالأقل)<input id="sp" type="password" dir="ltr" minlength="6" required autocomplete="new-password"></label>
-  <label>أعد كلمة السر<input id="sp2" type="password" dir="ltr" minlength="6" required autocomplete="new-password"></label>
+  <label>كلمة السر (10 أحرف عالأقل)<input id="sp" type="password" dir="ltr" minlength="10" required autocomplete="new-password"></label>
+  <label>أعد كلمة السر<input id="sp2" type="password" dir="ltr" required autocomplete="new-password"></label>
   <div class="msg-err" id="serr"></div>
   <button class="btn">إنشاء حساب المدير وبدء الاستخدام</button>
  </form>
