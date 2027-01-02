@@ -1,7 +1,9 @@
 // خدمة التطبيق: بتفتح النسخة المحفوظة على الجهاز فوراً، وبعدها بتشوف من وراها إذا في نسخة أحدث.
 // النسخة الجديدة بتنحفظ كلها مع بعض: إذا انقطع النت بالنص، أو انرفع ملف وانتسى ملف، بتضل النسخة القديمة شغّالة.
 const PRE = "ma3mal-app-", IMGS = "ma3mal-img", DONE = "./__ok";
-const FILES = ["./", "app.css", "app.js", "lib.js", "firebase-config.js", "manifest.webmanifest", "icons/icon-192.png", "icons/favicon.png"];
+const FILES = ["./", "app.css", "app.js", "lib.js", "firebase-config.js", "manifest.webmanifest", "icons/icon-192.png", "icons/favicon.png", "art.webp"];
+// الصور مش شرط: إذا انتسى ملفها، التطبيق بيشتغل وبتنزل لما تنرفع
+const OPT = ["art.webp"];
 // رقم النسخة مكتوب بهالملفات التلاتة، ولازم يكون نفسه
 const VERS = { "./": /data-v="(\d+)"/, "app.css": /^\/\* v(\d+) \*\//, "app.js": /const VER = "(\d+)"/ };
 const abs = f => new URL(f, registration.scope).href;
@@ -26,10 +28,10 @@ async function update() {
     const had = await old?.match(abs(f)), tag = had?.headers.get("etag");
     const r = await fetch(abs(f), { cache: "no-store", headers: tag ? { "If-None-Match": tag } : {} });
     if (r.status === 304 && had) return { f, body: await had.arrayBuffer(), h: had.headers };
-    if (!r.ok) throw new Error(f + " " + r.status);
+    if (!r.ok) { if (OPT.includes(f)) return null; throw new Error(f + " " + r.status) }
     const body = await r.arrayBuffer(), h = {}; for (const k of ["content-type", "etag"]) if (r.headers.get(k)) h[k] = r.headers.get(k);
     return { f, body, h, diff: !had || !same(body, await had.arrayBuffer()), tag: true };
-  }));
+  })).then(l => l.filter(Boolean));
   const save = async (c, l) => { for (const x of l) await c.put(abs(x.f), new Response(x.body, { headers: x.h })) };
   if (!got.some(x => x.diff)) { await save(old, got.filter(x => x.tag)); return "same" }
   const num = (f, re) => new TextDecoder().decode(got.find(x => x.f === f).body).match(re)?.[1];
